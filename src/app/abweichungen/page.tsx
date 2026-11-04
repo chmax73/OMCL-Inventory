@@ -7,7 +7,7 @@
 
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import {
     AlertTriangle,
@@ -18,66 +18,57 @@ import {
 } from "lucide-react";
 import { useUser } from "@/context/UserContext";
 import {
-    getAbweichungen,
-    getAbweichungStats,
+    getOpenAbweichungen,
     confirmAbweichung,
     discardAbweichung,
     reopenAbweichung,
-    type AbweichungItem,
+    type OpenAbweichungItem,
 } from "./actions";
-import { getActiveInventar, type ActiveInventar } from "../scan/actions";
-import { AbweichungStatus, AbweichungTyp } from "@prisma/client";
+import { AbweichungStatus, AbweichungTyp, InventarTyp } from "@prisma/client";
 
 export default function AbweichungenPage() {
     const router = useRouter();
     const { user } = useUser();
     const userId = user?.id;
 
-    const [inventar, setInventar] = useState<ActiveInventar | null>(null);
-    const [abweichungen, setAbweichungen] = useState<AbweichungItem[]>([]);
-    const [stats, setStats] = useState<{
-        total: number;
-        bestaetigt: number;
-        verworfen: number;
-        offen: number;
-    } | null>(null);
+    const [inventareCount, setInventareCount] = useState(0);
+    const [abweichungen, setAbweichungen] = useState<OpenAbweichungItem[]>([]);
     const [isLoading, setIsLoading] = useState(true);
+    const [loadError, setLoadError] = useState<string | null>(null);
     const [searchTerm, setSearchTerm] = useState("");
+    const [filterInventarTyp, setFilterInventarTyp] = useState<InventarTyp | "alle">("alle");
     const [filterTyp, setFilterTyp] = useState<AbweichungTyp | "alle">("alle");
     const [filterStatus, setFilterStatus] = useState<AbweichungStatus | "alle">("alle");
 
     // Modal State
-    const [selectedAbweichung, setSelectedAbweichung] = useState<AbweichungItem | null>(null);
+    const [selectedAbweichung, setSelectedAbweichung] = useState<OpenAbweichungItem | null>(null);
     const [selectedAction, setSelectedAction] = useState<"bestaetigt" | "verworfen">("bestaetigt");
     const [kommentar, setKommentar] = useState("");
     const [isConfirming, setIsConfirming] = useState(false);
     const [confirmError, setConfirmError] = useState<string | null>(null);
     const [actionError, setActionError] = useState<string | null>(null);
 
+    const refreshAbweichungen = useCallback(async () => {
+        const result = await getOpenAbweichungen();
+        setInventareCount(result.inventareCount);
+        setAbweichungen(result.abweichungen);
+    }, []);
+
     // Daten laden
     useEffect(() => {
         if (!userId) return;
         async function loadData() {
             try {
-                const activeInventar = await getActiveInventar();
-                setInventar(activeInventar);
-
-                if (activeInventar) {
-                    const [abw, st] = await Promise.all([
-                        getAbweichungen(activeInventar.id),
-                        getAbweichungStats(activeInventar.id),
-                    ]);
-                    setAbweichungen(abw);
-                    setStats(st);
-                }
+                await refreshAbweichungen();
             } catch (error) {
                 console.error("Abweichungen konnten nicht geladen werden:", error);
+                setLoadError("Abweichungen konnten nicht geladen werden. Bitte Anmeldung und Verbindung prüfen.");
             } finally {
                 setIsLoading(false);
             }
         }
         loadData();
-    }, [userId]);
+    }, [userId, refreshAbweichungen]);
 
     // Entscheidung speichern und die Liste erneut laden
     const handleDecision = async () => {
@@ -93,14 +84,7 @@ export default function AbweichungenPage() {
                 setConfirmError(result.error ?? "Entscheidung konnte nicht gespeichert werden.");
                 return;
             }
-            if (inventar) {
-                const [abw, st] = await Promise.all([
-                    getAbweichungen(inventar.id),
-                    getAbweichungStats(inventar.id),
-                ]);
-                setAbweichungen(abw);
-                setStats(st);
-            }
+            await refreshAbweichungen();
             setSelectedAbweichung(null);
             setKommentar("");
         } catch {
@@ -110,8 +94,8 @@ export default function AbweichungenPage() {
         }
     };
 
-    const handleReopen = async (abweichung: AbweichungItem) => {
-        if (!inventar || user?.rolle !== "admin" || isConfirming) return;
+    const handleReopen = async (abweichung: OpenAbweichungItem) => {
+        if (user?.rolle !== "admin" || isConfirming) return;
         if (!window.confirm(`Abweichung ${abweichung.primarschluessel} wieder eröffnen?`)) return;
         setIsConfirming(true);
         setActionError(null);
@@ -121,12 +105,7 @@ export default function AbweichungenPage() {
                 setActionError(result.error ?? "Abweichung konnte nicht wieder eröffnet werden.");
                 return;
             }
-            const [abw, st] = await Promise.all([
-                getAbweichungen(inventar.id),
-                getAbweichungStats(inventar.id),
-            ]);
-            setAbweichungen(abw);
-            setStats(st);
+            await refreshAbweichungen();
         } catch {
             setActionError("Verbindung fehlgeschlagen. Bitte später nochmals versuchen.");
         } finally {
@@ -134,8 +113,15 @@ export default function AbweichungenPage() {
         }
     };
 
+    const stats = {
+        offen: abweichungen.filter((a) => a.status === AbweichungStatus.offen).length,
+        bestaetigt: abweichungen.filter((a) => a.status === AbweichungStatus.bestaetigt).length,
+        verworfen: abweichungen.filter((a) => a.status === AbweichungStatus.verworfen).length,
+    };
+
     // Gefilterte Abweichungen
     const filteredAbweichungen = abweichungen.filter((a) => {
+        if (filterInventarTyp !== "alle" && a.inventarTyp !== filterInventarTyp) return false;
         // Suchfilter
         if (searchTerm) {
             const search = searchTerm.toLowerCase();
@@ -188,7 +174,11 @@ export default function AbweichungenPage() {
         );
     }
 
-    if (!inventar) {
+    if (loadError) {
+        return <div className="alert alert-error">{loadError}</div>;
+    }
+
+    if (inventareCount === 0) {
         return (
             <div className="text-center py-12">
                 <AlertTriangle className="w-16 h-16 mx-auto mb-4 text-warning" />
@@ -210,19 +200,17 @@ export default function AbweichungenPage() {
             {/* Header */}
             <div className="flex items-center justify-between">
                 <h1 className="text-3xl font-bold">Abweichungen</h1>
-                {stats && (
-                    <div className="flex gap-2">
-                        <span className="badge badge-lg badge-error gap-1">
-                            {stats.offen} offen
-                        </span>
-                        <span className="badge badge-lg badge-success gap-1">
-                            {stats.bestaetigt} bestätigt
-                        </span>
-                        <span className="badge badge-lg badge-ghost gap-1">
-                            {stats.verworfen} verworfen
-                        </span>
-                    </div>
-                )}
+                <div className="flex gap-2">
+                    <span className="badge badge-lg badge-error gap-1">
+                        {stats.offen} offen
+                    </span>
+                    <span className="badge badge-lg badge-success gap-1">
+                        {stats.bestaetigt} bestätigt
+                    </span>
+                    <span className="badge badge-lg badge-ghost gap-1">
+                        {stats.verworfen} verworfen
+                    </span>
+                </div>
             </div>
 
             {/* Filter */}
@@ -244,6 +232,17 @@ export default function AbweichungenPage() {
                                 />
                             </div>
                         </div>
+
+                        <select
+                            className="select select-bordered"
+                            aria-label="Inventartyp"
+                            value={filterInventarTyp}
+                            onChange={(e) => setFilterInventarTyp(e.target.value as InventarTyp | "alle")}
+                        >
+                            <option value="alle">Alle Inventare</option>
+                            <option value={InventarTyp.MUSTER}>Muster</option>
+                            <option value={InventarTyp.SUBSTANZEN}>RM &amp; Substanzen</option>
+                        </select>
 
                         {/* Typ-Filter */}
                         <select
@@ -287,6 +286,7 @@ export default function AbweichungenPage() {
                             <table className="table">
                                 <thead>
                                     <tr>
+                                        <th>Inventar</th>
                                         <th>Status</th>
                                         <th>Typ</th>
                                         <th>Barcode</th>
@@ -306,6 +306,7 @@ export default function AbweichungenPage() {
                                                 key={a.id}
                                                 className={a.status !== "offen" ? "opacity-75" : ""}
                                             >
+                                                <td>{a.inventarTyp === InventarTyp.MUSTER ? "Muster" : "RM & Substanzen"}</td>
                                                 <td>
                                                     {a.status === "bestaetigt" ? (
                                                         <span className="badge badge-success gap-1">

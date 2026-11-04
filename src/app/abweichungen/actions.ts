@@ -8,10 +8,11 @@
 "use server";
 
 import { prisma } from "@/lib/prisma";
+import { combineOpenInventarAbweichungen } from "@/lib/abweichung-overview";
 import { requireAdminUser, requireAuthenticatedAppUser } from "@/lib/auth/identity";
 import { canChangeAbweichungStatus, confirmAbweichungSchema, discardAbweichungSchema, reopenAbweichungSchema } from "@/lib/abweichung-validation";
 import { revalidatePath } from "next/cache";
-import { AbweichungStatus, AbweichungTyp } from "@prisma/client";
+import { AbweichungStatus, AbweichungTyp, type InventarTyp } from "@prisma/client";
 
 // Typ für eine Abweichung in der Liste
 export type AbweichungItem = {
@@ -26,6 +27,8 @@ export type AbweichungItem = {
     bezeichnung: string | null;
 };
 
+export type OpenAbweichungItem = AbweichungItem & { inventarTyp: InventarTyp };
+
 // Alle Abweichungen für ein Inventar laden
 export async function getAbweichungen(inventarId: string): Promise<AbweichungItem[]> {
     await requireAuthenticatedAppUser();
@@ -39,10 +42,12 @@ export async function getAbweichungen(inventarId: string): Promise<AbweichungIte
         },
         orderBy: { typ: "asc" },
     });
+    if (abweichungen.length === 0) return [];
+    const barcodes = abweichungen.map((abweichung) => abweichung.primarschluessel);
 
     // Zusätzliche Infos aus SOLL-Waren laden
     const sollWaren = await prisma.wareSoll.findMany({
-        where: { inventarId },
+        where: { inventarId, primarschluessel: { in: barcodes } },
         select: {
             primarschluessel: true,
             lagerplatzCode: true,
@@ -53,7 +58,7 @@ export async function getAbweichungen(inventarId: string): Promise<AbweichungIte
 
     // IST-Waren für NEU-Abweichungen laden
     const istWaren = await prisma.wareIst.findMany({
-        where: { inventarId },
+        where: { inventarId, primarschluessel: { in: barcodes } },
         select: {
             primarschluessel: true,
             lagerplatzCode: true,
@@ -77,6 +82,21 @@ export async function getAbweichungen(inventarId: string): Promise<AbweichungIte
             bezeichnung: soll?.bezeichnung || null,
         };
     });
+}
+
+// Die Menue-Seite zeigt Abweichungen aller gleichzeitig offenen Inventare.
+export async function getOpenAbweichungen(): Promise<{ inventareCount: number; abweichungen: OpenAbweichungItem[] }> {
+    await requireAuthenticatedAppUser();
+    const inventare = await prisma.inventar.findMany({
+        where: { abgeschlossen: false, archiviert: false },
+        select: { id: true, typ: true },
+        orderBy: { erstelltAm: "desc" },
+    });
+    const listen = await Promise.all(inventare.map((inventar) => getAbweichungen(inventar.id)));
+    return {
+        inventareCount: inventare.length,
+        abweichungen: combineOpenInventarAbweichungen(inventare, listen),
+    };
 }
 
 async function changeAbweichungStatus(
