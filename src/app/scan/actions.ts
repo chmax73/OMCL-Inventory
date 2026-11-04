@@ -11,6 +11,7 @@ import { prisma } from "@/lib/prisma";
 import { requireAuthenticatedAppUser } from "@/lib/auth/identity";
 import { isValidBarcode } from "@/lib/barcode-validation";
 import { OK_SCAN_WHERE, SCANNABLE_SOLL_WHERE } from "@/lib/inventory-progress";
+import { getWrongLocationScanResult, NON_WRONG_SCAN_WHERE } from "@/lib/scan-location";
 import { revalidatePath } from "next/cache";
 import { ScanTyp, BearbStatus, InventarTyp } from "@prisma/client";
 
@@ -174,6 +175,7 @@ export async function getSollWarenForLagerplatz(
         where: {
             inventarId,
             lagerplatzCode,
+            ...NON_WRONG_SCAN_WHERE,
         },
         select: {
             id: true,
@@ -252,6 +254,7 @@ export async function scanBarcode(
             where: {
                 inventarId,
                 primarschluessel: barcode,
+                ...NON_WRONG_SCAN_WHERE,
             },
         });
 
@@ -313,12 +316,11 @@ export async function scanBarcode(
                 scanTyp: ScanTyp.neu,
                 message: `⚠️ ${vernichtetLabel} – kein Scan nötig`,
             };
-        } else if (sollWare.lagerplatzCode !== lagerplatzCode) {
-            // Falscher Lagerplatz – Meldung anzeigen, aber KEINE Abweichung erstellen
-            // (Mitarbeiter korrigiert den Standort sofort manuell)
-            scanTyp = ScanTyp.falsch;
-            message = `Ware am falschen Ort - erwartet: ${sollWare.lagerplatzCode}`;
         } else {
+            // Ein Fehlort-Scan endet vor allen DB-Schreibvorgaengen.
+            const wrongLocation = getWrongLocationScanResult(sollWare.lagerplatzCode, lagerplatzCode);
+            if (wrongLocation) return wrongLocation;
+
             // Alles OK
             scanTyp = ScanTyp.ok;
             message = "Ware erfolgreich erfasst";
@@ -337,7 +339,7 @@ export async function scanBarcode(
 
         // Falls eine "fehlend"-Abweichung für dieses Produkt existiert → entfernen
         // (z.B. nach Wiedereröffnung eines Lagerplatzes und erneutem Scan)
-        if (scanTyp === ScanTyp.ok || scanTyp === ScanTyp.falsch) {
+        if (scanTyp === ScanTyp.ok) {
             await prisma.abweichung.deleteMany({
                 where: {
                     inventarId,

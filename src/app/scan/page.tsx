@@ -168,6 +168,7 @@ export default function ScanPage() {
 
             if (result.success) {
                 if (result.scanTyp && result.scanTyp !== "ok") playErrorBeep();
+                if (result.scanTyp === "falsch") return;
                 const requestVersion = ++refreshVersionRef.current;
                 void Promise.all([
                     getSollWarenForLagerplatz(inventarId, lagerplatzCode),

@@ -8,6 +8,7 @@
 
 import { prisma } from "@/lib/prisma";
 import { requireAuthenticatedAppUser } from "@/lib/auth/identity";
+import { NON_WRONG_SCAN_WHERE } from "@/lib/scan-location";
 
 // Typ für den Report
 export type ReportData = {
@@ -53,7 +54,7 @@ export async function getReportData(inventarId: string): Promise<ReportData | nu
     // Statistiken laden
     const [sollWaren, istScans, lagerplaetze, abweichungen] = await Promise.all([
         prisma.wareSoll.count({ where: { inventarId } }),
-        prisma.wareIst.count({ where: { inventarId } }),
+        prisma.wareIst.count({ where: { inventarId, ...NON_WRONG_SCAN_WHERE } }),
         prisma.wareSoll.findMany({
             where: { inventarId },
             select: { lagerplatzCode: true },
@@ -78,7 +79,7 @@ export async function getReportData(inventarId: string): Promise<ReportData | nu
     // IST-Waren für Lagerplatz bei NEU-Abweichungen
     const istWarenMap = new Map(
         (await prisma.wareIst.findMany({
-            where: { inventarId },
+            where: { inventarId, ...NON_WRONG_SCAN_WHERE },
             select: { primarschluessel: true, lagerplatzCode: true },
         })).map(i => [i.primarschluessel, i])
     );

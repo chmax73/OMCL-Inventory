@@ -10,6 +10,7 @@
 import { prisma } from "@/lib/prisma";
 import { requireAdminUser, requireAuthenticatedAppUser } from "@/lib/auth/identity";
 import { OK_SCAN_WHERE, SCANNABLE_SOLL_WHERE } from "@/lib/inventory-progress";
+import { NON_WRONG_SCAN_WHERE } from "@/lib/scan-location";
 import { revalidatePath } from "next/cache";
 import { InventarTyp } from "@prisma/client";
 
@@ -64,6 +65,7 @@ export async function getDashboardStats(): Promise<DashboardStats> {
             prisma.wareIst.count({
                 where: {
                     timestamp: { gte: heute },
+                    ...NON_WRONG_SCAN_WHERE,
                 },
             }),
         ]);
