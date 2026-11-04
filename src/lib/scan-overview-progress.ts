@@ -8,3 +8,16 @@ export function getScannedCountFromLagerplaetze(
 ): number {
     return lagerplaetze.reduce((total, lagerplatz) => total + lagerplatz.istCount, 0);
 }
+
+export function filterLagerplaetzeForOverview<T extends { code: string; raum: string | null; ueberprueft: boolean }>(
+    lagerplaetze: readonly T[],
+    searchTerm: string,
+    hideVerified: boolean
+): T[] {
+    const search = searchTerm.toLowerCase();
+    return lagerplaetze.filter((lagerplatz) =>
+        (!hideVerified || !lagerplatz.ueberprueft) &&
+        (lagerplatz.code.toLowerCase().includes(search) ||
+            Boolean(lagerplatz.raum?.toLowerCase().includes(search)))
+    );
+}

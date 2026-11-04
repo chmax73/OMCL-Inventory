@@ -72,7 +72,7 @@ export default function AbweichungenPage() {
 
     // Entscheidung speichern und die Liste erneut laden
     const handleDecision = async () => {
-        if (!selectedAbweichung || user?.rolle !== "admin") return;
+        if (!selectedAbweichung || !user) return;
 
         setIsConfirming(true);
         setConfirmError(null);
@@ -95,7 +95,7 @@ export default function AbweichungenPage() {
     };
 
     const handleReopen = async (abweichung: OpenAbweichungItem) => {
-        if (user?.rolle !== "admin" || isConfirming) return;
+        if (!user || isConfirming) return;
         if (!window.confirm(`Abweichung ${abweichung.primarschluessel} wieder eröffnen?`)) return;
         setIsConfirming(true);
         setActionError(null);
@@ -342,7 +342,7 @@ export default function AbweichungenPage() {
                                                     )}
                                                 </td>
                                                 <td>
-                                                    {user?.rolle === "admin" && (
+                                                    {user && (
                                                         <div className="flex gap-2">
                                                             {a.status === "offen" ? (
                                                                 <>
@@ -382,7 +382,7 @@ export default function AbweichungenPage() {
             </div>
 
             {/* Bestätigungs-Modal */}
-            {selectedAbweichung && user?.rolle === "admin" && (
+            {selectedAbweichung && user && (
                 <dialog className="modal modal-open">
                     <div className="modal-box">
                         <h3 className="font-bold text-lg mb-4">Abweichung {selectedAction === "verworfen" ? "verwerfen" : "bestätigen"}</h3>

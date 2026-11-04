@@ -9,7 +9,7 @@
 
 import { prisma } from "@/lib/prisma";
 import { combineOpenInventarAbweichungen } from "@/lib/abweichung-overview";
-import { requireAdminUser, requireAuthenticatedAppUser } from "@/lib/auth/identity";
+import { requireAuthenticatedAppUser } from "@/lib/auth/identity";
 import { canChangeAbweichungStatus, confirmAbweichungSchema, discardAbweichungSchema, reopenAbweichungSchema } from "@/lib/abweichung-validation";
 import { revalidatePath } from "next/cache";
 import { AbweichungStatus, AbweichungTyp, type InventarTyp } from "@prisma/client";
@@ -106,9 +106,9 @@ async function changeAbweichungStatus(
 ): Promise<{ success: boolean; error?: string }> {
     let user;
     try {
-        user = await requireAdminUser();
+        user = await requireAuthenticatedAppUser();
     } catch {
-        return { success: false, error: "Nur angemeldete Admins koennen Abweichungen bearbeiten." };
+        return { success: false, error: "Bitte mit einem aktiven Konto anmelden, um Abweichungen zu bearbeiten." };
     }
 
     try {

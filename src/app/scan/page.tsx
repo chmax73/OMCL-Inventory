@@ -18,10 +18,13 @@ import {
     AlertTriangle,
     ArrowLeft,
     Search,
+    FlaskConical,
+    Eye,
+    EyeOff,
 } from "lucide-react";
 import { useUser } from "@/context/UserContext";
 import { getUppercaseBarcodeSuggestion } from "@/lib/barcode-validation";
-import { getScannedCountFromLagerplaetze } from "@/lib/scan-overview-progress";
+import { filterLagerplaetzeForOverview, getScannedCountFromLagerplaetze } from "@/lib/scan-overview-progress";
 import {
     getActiveInventar,
     getLagerplaetze,
@@ -78,6 +81,7 @@ export default function ScanPage() {
     const [barcode, setBarcode] = useState("");
     const [lastScanResult, setLastScanResult] = useState<ScanResult | null>(null);
     const [searchTerm, setSearchTerm] = useState("");
+    const [hideVerified, setHideVerified] = useState(false);
     const [isUeberprueft, setIsUeberprueft] = useState(false);
     const [isConfirming, setIsConfirming] = useState(false);
     const [isReturningToOverview, setIsReturningToOverview] = useState(false);
@@ -251,11 +255,8 @@ export default function ScanPage() {
     };
 
     // Gefilterte Lagerplätze
-    const filteredLagerplaetze = lagerplaetze.filter(
-        (lp) =>
-            lp.code.toLowerCase().includes(searchTerm.toLowerCase()) ||
-            (lp.raum && lp.raum.toLowerCase().includes(searchTerm.toLowerCase()))
-    );
+    const filteredLagerplaetze = filterLagerplaetzeForOverview(lagerplaetze, searchTerm, hideVerified);
+    const verifiedCount = lagerplaetze.filter((lp) => lp.ueberprueft).length;
 
     // Nicht angemeldet
     if (!user) {
@@ -315,11 +316,27 @@ export default function ScanPage() {
     if (!selectedLagerplatz) {
         return (
             <div className="space-y-6">
-                <div className="flex items-center justify-between">
-                    <h1 className="text-3xl font-bold">Lagerplatz wählen</h1>
-                    <div className="badge badge-lg badge-primary gap-2">
-                        <Package className="w-4 h-4" />
-                        {getScannedCountFromLagerplaetze(lagerplaetze)} / {inventar.sollWarenCount} gescannt
+                <div className={`rounded-box border p-5 ${inventar.typ === "MUSTER"
+                    ? "border-sky-200 bg-sky-100 text-sky-950"
+                    : "border-rose-200 bg-rose-100 text-rose-950"
+                    }`}>
+                    <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+                        <div className="flex items-center gap-3">
+                            <div className="rounded-xl bg-white/70 p-3">
+                                {inventar.typ === "MUSTER"
+                                    ? <Package className="h-6 w-6" />
+                                    : <FlaskConical className="h-6 w-6" />}
+                            </div>
+                            <div>
+                                <p className="text-xs font-bold uppercase tracking-widest">
+                                    {inventar.typ === "MUSTER" ? "Muster-Inventar" : "RM/KM-Inventar (Substanzen)"}
+                                </p>
+                                <h1 className="text-3xl font-bold">Lagerplatz wählen</h1>
+                            </div>
+                        </div>
+                        <div className="self-start rounded-full bg-white/80 px-4 py-2 text-sm font-semibold sm:self-auto">
+                            {getScannedCountFromLagerplaetze(lagerplaetze)} / {inventar.sollWarenCount} gescannt
+                        </div>
                     </div>
                 </div>
 
@@ -339,7 +356,8 @@ export default function ScanPage() {
                                 setSearchTerm(value);
                                 // Auto-Select wenn exakter Match gefunden
                                 const exactMatch = lagerplaetze.find(
-                                    (lp) => lp.code.toLowerCase() === value.toLowerCase()
+                                    (lp) => lp.code.toLowerCase() === value.toLowerCase() &&
+                                        (!hideVerified || !lp.ueberprueft)
                                 );
                                 if (exactMatch) {
                                     setSelectedLagerplatz(exactMatch.code);
@@ -349,6 +367,21 @@ export default function ScanPage() {
                             autoFocus
                         />
                     </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                    <button
+                        type="button"
+                        className="btn btn-outline btn-sm gap-2"
+                        aria-pressed={hideVerified}
+                        onClick={() => setHideVerified((current) => !current)}
+                    >
+                        {hideVerified ? <Eye className="h-4 w-4" /> : <EyeOff className="h-4 w-4" />}
+                        {hideVerified ? "Überprüfte anzeigen" : "Überprüfte ausblenden"} ({verifiedCount})
+                    </button>
+                    <span className="text-sm text-base-content/70">
+                        {filteredLagerplaetze.length} von {lagerplaetze.length} Lagerplätzen angezeigt
+                    </span>
                 </div>
 
                 {/* Lagerplatz-Liste */}
@@ -424,7 +457,7 @@ export default function ScanPage() {
                 {filteredLagerplaetze.length === 0 && (
                     <div className="text-center py-8 text-base-content/50">
                         <MapPin className="w-12 h-12 mx-auto mb-2 opacity-50" />
-                        <p>Keine Lagerplätze gefunden</p>
+                        <p>{hideVerified ? "Keine nicht überprüften Lagerplätze gefunden. Überprüfte bei Bedarf wieder anzeigen." : "Keine Lagerplätze gefunden"}</p>
                     </div>
                 )}
             </div>

@@ -20,3 +20,12 @@ test("Inventur-Aktionen verlangen einen verknuepften Benutzer ohne Passwortpflic
     assert.equal(canUseInventory({ appUser: { id: "auth-user" }, mustChangePassword: true }), false);
     assert.equal(canUseInventory({ appUser: { id: "auth-user" }, mustChangePassword: false }), true);
 });
+
+test("Inventur-Aktionen stehen Usern, Verantwortlichen und Admins offen", () => {
+    for (const rolle of ["user", "verantwortlich", "admin"]) {
+        assert.equal(canUseInventory({
+            appUser: { id: "auth-user", rolle },
+            mustChangePassword: false,
+        }), true);
+    }
+});
