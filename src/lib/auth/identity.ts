@@ -8,6 +8,7 @@ import "server-only";
 import { prisma } from "@/lib/prisma";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { isAccountDeactivated } from "./account-status";
+import { getLastActivityAt } from "./idle-cookie";
 import { requiresPasswordChange } from "./password-policy";
 import { canUseInventory, isAdminRole } from "./roles";
 
@@ -15,7 +16,9 @@ export async function getVerifiedIdentity() {
     const supabase = await createSupabaseServerClient();
     const { data, error } = await supabase.auth.getClaims();
 
-    if (error || !data?.claims?.sub) return null;
+    if (error || !data?.claims?.sub || !data.claims.session_id) return null;
+    const lastActivityAt = await getLastActivityAt(data.claims.sub, data.claims.session_id);
+    if (lastActivityAt === null) return null;
 
     // getUser liest den aktuellen Status auch nach einem Passwort-Reset neu.
     const { data: currentUser, error: userError } = await supabase.auth.getUser();
@@ -29,6 +32,8 @@ export async function getVerifiedIdentity() {
     });
 
     return {
+        sessionUserId: currentUser.user.id,
+        lastActivityAt,
         email: currentUser.user.email ?? null,
         mustChangePassword,
         appUser,

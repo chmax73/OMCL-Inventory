@@ -11,6 +11,7 @@ import { Analytics } from "@vercel/analytics/next";
 import { SpeedInsights } from "@vercel/speed-insights/next";
 import "./globals.css";
 import Navbar from "@/components/Navbar";
+import IdleSessionMonitor from "@/components/IdleSessionMonitor";
 import { UserProvider } from "@/context/UserContext";
 import { getVerifiedIdentity } from "@/lib/auth/identity";
 
@@ -44,6 +45,12 @@ export default async function RootLayout({
         className={`${geistSans.variable} ${geistMono.variable} antialiased min-h-screen bg-base-100`}
       >
         <UserProvider initialUser={identity?.appUser ?? null}>
+          {identity && (
+            <IdleSessionMonitor
+              userId={identity.sessionUserId}
+              initialLastActivityAt={identity.lastActivityAt}
+            />
+          )}
           <Navbar />
           <main className="container mx-auto px-4 py-6">
             {children}

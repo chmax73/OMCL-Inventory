@@ -6,6 +6,7 @@
 "use server";
 
 import { requiresPasswordChange } from "@/lib/auth/password-policy";
+import { getVerifiedIdentity } from "@/lib/auth/identity";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { changePasswordSchema } from "@/lib/user-management-validation";
@@ -17,6 +18,10 @@ export async function completeFirstPasswordChange(input: unknown) {
     }
 
     try {
+        const identity = await getVerifiedIdentity();
+        if (!identity?.mustChangePassword) {
+            return { success: false, error: "Bitte zuerst mit dem Startpasswort anmelden." };
+        }
         const supabase = await createSupabaseServerClient();
         const { data: { user }, error: userError } = await supabase.auth.getUser();
         if (userError || !user || !requiresPasswordChange(user.app_metadata)) {

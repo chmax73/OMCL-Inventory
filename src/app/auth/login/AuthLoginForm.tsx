@@ -17,9 +17,11 @@ import { signInWithEmail, signOutFromAuth } from "./actions";
 export default function AuthLoginForm({
     signedInEmail,
     appUser,
+    timedOut,
 }: {
     signedInEmail: string | null;
     appUser: { name: string; rolle: string } | null;
+    timedOut: boolean;
 }) {
     const router = useRouter();
     const [serverError, setServerError] = useState<string | null>(null);
@@ -56,6 +58,11 @@ export default function AuthLoginForm({
             <div className="card bg-base-200 shadow-xl">
                 <div className="card-body gap-5">
                     <h1 className="card-title text-2xl">Anmeldung mit E-Mail</h1>
+                    {timedOut && !signedInEmail && (
+                        <div className="alert alert-info text-sm">
+                            Nach zwei Stunden ohne Aktivitaet wurdest Du automatisch abgemeldet. Bitte melde Dich erneut an.
+                        </div>
+                    )}
                     <p className="text-sm text-base-content/70">
                         Diese Anmeldung wird mit Supabase Auth getestet. Die Inventur nutzt noch die bisherige Benutzer-Auswahl.
                     </p>
