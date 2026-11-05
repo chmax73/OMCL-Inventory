@@ -19,6 +19,8 @@ import {
     Download
 } from "lucide-react";
 import { useUser } from "@/context/UserContext";
+import { InventarTyp } from "@prisma/client";
+import { getInventarLabel } from "@/lib/inventory-types";
 import { uploadExcel, getInventarInfo, type UploadResult } from "./actions";
 
 export default function UploadPage() {
@@ -30,6 +32,7 @@ export default function UploadPage() {
 
     const [inventarInfo, setInventarInfo] = useState<{
         id: string;
+        typ: InventarTyp;
         erstelltAm: Date;
         erstelltVon: string;
         sollWarenCount: number;
@@ -159,7 +162,7 @@ export default function UploadPage() {
                         <div className="bg-primary text-primary-content w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-4">
                             <FileSpreadsheet className="w-8 h-8" />
                         </div>
-                        <h1 className="text-2xl font-bold">SOLL-Daten importieren</h1>
+                        <h1 className="text-2xl font-bold">{getInventarLabel(inventarInfo.typ)}: SOLL-Daten importieren</h1>
                         <p className="text-base-content/70 mt-2">
                             Lade die Excel-Datei mit den SOLL-Daten aus dem LIMS hoch.
                         </p>
@@ -181,10 +184,10 @@ export default function UploadPage() {
                         <h2 className="font-semibold mb-2">Erwartete Spalten in der Excel-Datei:</h2>
                         <div className="grid grid-cols-2 gap-2 text-sm">
                             <div>
-                                <span className="badge badge-primary badge-sm">Pflicht</span> Primärschlüssel / Barcode
+                                <span className="badge badge-primary badge-sm">Pflicht</span> {inventarInfo.typ === InventarTyp.MUSTER ? "Primärschlüssel / Barcode" : "Interne Nr. (S-Barcode)"}
                             </div>
                             <div>
-                                <span className="badge badge-primary badge-sm">Pflicht</span> Lagerplatz / Standort
+                                <span className="badge badge-primary badge-sm">Pflicht</span> {inventarInfo.typ === InventarTyp.MUSTER ? "Lagerplatz / Standort" : "Standort"}
                             </div>
                             <div>
                                 <span className="badge badge-ghost badge-sm">Optional</span> Raum
@@ -264,8 +267,10 @@ export default function UploadPage() {
                                         <p className="text-sm">
                                             {result.imported} Waren importiert
                                             {result.skippedBestellt && `, ${result.skippedBestellt} bestellt (ignoriert)`}
-                                            {result.vernichtet && `, ${result.vernichtet} vernichtet`}
-                                            {result.skipped && result.skipped > 0 && `, ${result.skipped} Fehler`}
+                                            {result.vernichtet && `, ${result.vernichtet} ${inventarInfo.typ === InventarTyp.MUSTER ? "vernichtet" : "eliminiert"}`}
+                                            {result.skippedNoLocation && `, ${result.skippedNoLocation} ohne Standort übersprungen`}
+                                            {result.skippedRack && `, ${result.skippedRack} Fach/Rack übersprungen`}
+                                            {result.skipped && result.skipped > 0 && !result.skippedNoLocation && !result.skippedRack && `, ${result.skipped} Fehler`}
                                         </p>
                                     </>
                                 ) : (

@@ -6,10 +6,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { combineOpenInventarAbweichungen } from "./abweichung-overview";
 
-test("Muster- und Substanzen-Abweichungen bleiben mit ihrem Inventartyp sichtbar", () => {
+test("Abweichungen aller drei offenen Inventare bleiben getrennt sichtbar", () => {
     const result = combineOpenInventarAbweichungen(
-        [{ typ: "SUBSTANZEN" }, { typ: "MUSTER" }],
-        [[{ primarschluessel: "S-2290-006" }], [
+        [{ typ: "SUBSTANZEN" }, { typ: "CHEMIKALIEN_SAEULEN" }, { typ: "MUSTER" }],
+        [[{ primarschluessel: "S-2290-006" }], [{ primarschluessel: "S-1865-035-01" }], [
             { primarschluessel: "M-037292" },
             { primarschluessel: "M-037301" },
         ]]
@@ -17,6 +17,7 @@ test("Muster- und Substanzen-Abweichungen bleiben mit ihrem Inventartyp sichtbar
 
     assert.deepEqual(result, [
         { primarschluessel: "S-2290-006", inventarTyp: "SUBSTANZEN" },
+        { primarschluessel: "S-1865-035-01", inventarTyp: "CHEMIKALIEN_SAEULEN" },
         { primarschluessel: "M-037292", inventarTyp: "MUSTER" },
         { primarschluessel: "M-037301", inventarTyp: "MUSTER" },
     ]);

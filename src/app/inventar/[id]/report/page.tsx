@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { useUser } from "@/context/UserContext";
 import { getReportData, type ReportData } from "./actions";
+import { getInventarLabel } from "@/lib/inventory-types";
 
 export default function ReportPage() {
     const router = useRouter();
@@ -102,7 +103,7 @@ export default function ReportPage() {
                     <button onClick={() => router.back()} className="btn btn-ghost btn-circle">
                         <ArrowLeft className="w-5 h-5" />
                     </button>
-                    <h1 className="text-3xl font-bold">Inventar-Report</h1>
+                    <h1 className="text-3xl font-bold">Inventar-Report: {getInventarLabel(reportData.inventar.typ)}</h1>
                 </div>
                 <button
                     className="btn btn-primary gap-2 btn-disabled"

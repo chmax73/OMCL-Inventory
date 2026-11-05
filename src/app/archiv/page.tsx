@@ -10,9 +10,10 @@ export const dynamic = "force-dynamic";
 
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { Archive, FileText, ListChecks, ArrowLeft, CheckCircle, Package, FlaskConical } from "lucide-react";
+import { Archive, FileText, ListChecks, ArrowLeft, CheckCircle, Package, FlaskConical, Beaker } from "lucide-react";
 import { getArchivedInventarList } from "@/app/actions";
 import { getVerifiedIdentity } from "@/lib/auth/identity";
+import { getInventarLabel } from "@/lib/inventory-types";
 
 export default async function ArchivPage() {
     const identity = await getVerifiedIdentity();
@@ -61,10 +62,15 @@ export default async function ArchivPage() {
                                                         <Package className="w-3 h-3" />
                                                         Muster
                                                     </span>
-                                                ) : (
+                                                ) : inv.typ === "SUBSTANZEN" ? (
                                                     <span className="badge badge-secondary gap-1">
                                                         <FlaskConical className="w-3 h-3" />
                                                         RM & Substanzen
+                                                    </span>
+                                                ) : (
+                                                    <span className="badge bg-emerald-100 text-emerald-950 gap-1">
+                                                        <Beaker className="w-3 h-3" />
+                                                        {getInventarLabel(inv.typ)}
                                                     </span>
                                                 )}
                                             </td>

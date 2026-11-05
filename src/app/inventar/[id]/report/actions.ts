@@ -9,11 +9,13 @@
 import { prisma } from "@/lib/prisma";
 import { requireAuthenticatedAppUser } from "@/lib/auth/identity";
 import { NON_WRONG_SCAN_WHERE } from "@/lib/scan-location";
+import type { InventarTyp } from "@prisma/client";
 
 // Typ für den Report
 export type ReportData = {
     inventar: {
         id: string;
+        typ: InventarTyp;
         erstelltAm: Date;
         abgeschlossenAm: Date | null;
         erstelltVon: string;
@@ -87,6 +89,7 @@ export async function getReportData(inventarId: string): Promise<ReportData | nu
     return {
         inventar: {
             id: inventar.id,
+            typ: inventar.typ,
             erstelltAm: inventar.erstelltAm,
             abgeschlossenAm: inventar.abgeschlossenAm,
             erstelltVon: inventar.erstelltVon.name,

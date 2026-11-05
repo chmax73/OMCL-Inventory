@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { ScanTyp } from "@prisma/client";
-import { getWrongLocationScanResult, NON_WRONG_SCAN_WHERE } from "./scan-location";
+import { getWrongInventoryScanResult, getWrongLocationScanResult, NON_WRONG_SCAN_WHERE } from "./scan-location";
 
 test("falscher Lagerplatz meldet den Soll-Ort statt einen Speicherauftrag zu liefern", () => {
     assert.deepEqual(getWrongLocationScanResult("0322", "0321"), {
@@ -18,4 +18,12 @@ test("falscher Lagerplatz meldet den Soll-Ort statt einen Speicherauftrag zu lie
 
 test("alte Fehlort-Scans blockieren weder die Dublettenpruefung noch die Anzeige", () => {
     assert.deepEqual(NON_WRONG_SCAN_WHERE, { scanTyp: { not: ScanTyp.falsch } });
+});
+
+test("Barcode aus einem anderen offenen S-Inventar erzeugt nur eine Warnung", () => {
+    assert.deepEqual(getWrongInventoryScanResult("CHEMIKALIEN_SAEULEN"), {
+        success: true,
+        scanTyp: ScanTyp.falsch,
+        message: "Barcode gehört zum Inventar Chemikalien und Säulen. Bitte dort scannen.",
+    });
 });

@@ -9,9 +9,10 @@
 
 import { useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { ClipboardPlus, AlertCircle, CheckCircle, ArrowRight, Package, FlaskConical } from "lucide-react";
+import { ClipboardPlus, AlertCircle, CheckCircle, ArrowRight, Package, FlaskConical, Beaker } from "lucide-react";
 import { InventarTyp } from "@prisma/client";
 import { useUser } from "@/context/UserContext";
+import { getInventarLabel } from "@/lib/inventory-types";
 import { createInventar } from "./actions";
 
 export default function NeuesInventarPage() {
@@ -24,9 +25,11 @@ export default function NeuesInventarPage() {
 
     // Typ aus URL-Parameter lesen (Standard: MUSTER)
     const typParam = searchParams.get("typ");
-    const typ = typParam === "SUBSTANZEN" ? InventarTyp.SUBSTANZEN : InventarTyp.MUSTER;
-    const typLabel = typ === InventarTyp.MUSTER ? "Muster" : "RM & Substanzen";
-    const TypIcon = typ === InventarTyp.MUSTER ? Package : FlaskConical;
+    const typ = typParam === InventarTyp.CHEMIKALIEN_SAEULEN
+        ? InventarTyp.CHEMIKALIEN_SAEULEN
+        : typParam === InventarTyp.SUBSTANZEN ? InventarTyp.SUBSTANZEN : InventarTyp.MUSTER;
+    const typLabel = getInventarLabel(typ);
+    const TypIcon = typ === InventarTyp.MUSTER ? Package : typ === InventarTyp.SUBSTANZEN ? FlaskConical : Beaker;
 
     const handleCreateInventar = async () => {
         if (user?.rolle !== "admin") {
@@ -103,7 +106,7 @@ export default function NeuesInventarPage() {
                 <div className="card-body">
                     {/* Header */}
                     <div className="text-center mb-6">
-                        <div className={`${typ === InventarTyp.MUSTER ? "bg-primary text-primary-content" : "bg-secondary text-secondary-content"} w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-4`}>
+                        <div className={`${typ === InventarTyp.MUSTER ? "bg-primary text-primary-content" : typ === InventarTyp.SUBSTANZEN ? "bg-secondary text-secondary-content" : "bg-emerald-100 text-emerald-950"} w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-4`}>
                             <TypIcon className="w-8 h-8" />
                         </div>
                         <h1 className="text-2xl font-bold">Neues {typLabel}-Inventar erstellen</h1>
@@ -132,7 +135,7 @@ export default function NeuesInventarPage() {
                         <div>
                             <p className="font-medium">Hinweis</p>
                             <p className="text-sm">
-                                Es kann pro Typ (Muster / RM & Substanzen) immer nur ein offenes Inventar gleichzeitig existieren.
+                                Es kann pro Typ (Muster / RM &amp; Substanzen / Chemikalien und Säulen) immer nur ein offenes Inventar gleichzeitig existieren.
                                 Du brauchst eine Excel-Datei mit den SOLL-Daten aus dem LIMS.
                             </p>
                         </div>
@@ -157,7 +160,7 @@ export default function NeuesInventarPage() {
                         <button
                             onClick={handleCreateInventar}
                             disabled={isLoading}
-                            className={`btn ${typ === InventarTyp.MUSTER ? "btn-primary" : "btn-secondary"} gap-2`}
+                            className={`btn ${typ === InventarTyp.MUSTER ? "btn-primary" : typ === InventarTyp.SUBSTANZEN ? "btn-secondary" : "bg-emerald-100 text-emerald-950 hover:bg-emerald-200"} gap-2`}
                         >
                             {isLoading ? (
                                 <>

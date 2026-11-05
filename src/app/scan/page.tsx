@@ -19,17 +19,21 @@ import {
     ArrowLeft,
     Search,
     FlaskConical,
+    Beaker,
     Eye,
     EyeOff,
 } from "lucide-react";
 import { useUser } from "@/context/UserContext";
 import { getUppercaseBarcodeSuggestion } from "@/lib/barcode-validation";
+import { getInventarLabel } from "@/lib/inventory-types";
 import { filterLagerplaetzeForOverview, getScannedCountFromLagerplaetze } from "@/lib/scan-overview-progress";
 import {
     getActiveInventar,
+    getOpenInventareForScan,
     getLagerplaetze,
     getSollWarenForLagerplatz,
     scanBarcode,
+    confirmSollWareManually,
     confirmLagerplatz,
     isLagerplatzUeberprueft,
     reopenLagerplatz,
@@ -73,11 +77,13 @@ export default function ScanPage() {
     const inventarIdParam = searchParams.get("inventarId") || undefined;
 
     const [inventar, setInventar] = useState<ActiveInventar | null>(null);
+    const [openInventare, setOpenInventare] = useState<{ id: string; typ: ActiveInventar["typ"] }[]>([]);
     const [lagerplaetze, setLagerplaetze] = useState<LagerplatzInfo[]>([]);
     const [selectedLagerplatz, setSelectedLagerplatz] = useState<string | null>(null);
     const [sollWaren, setSollWaren] = useState<SollWare[]>([]);
     const [isLoading, setIsLoading] = useState(true);
     const [isScanning, setIsScanning] = useState(false);
+    const [manualConfirmId, setManualConfirmId] = useState<string | null>(null);
     const [barcode, setBarcode] = useState("");
     const [lastScanResult, setLastScanResult] = useState<ScanResult | null>(null);
     const [searchTerm, setSearchTerm] = useState("");
@@ -94,13 +100,20 @@ export default function ScanPage() {
     useEffect(() => {
         if (!userId) return;
         async function loadData() {
+            setIsLoading(true);
             try {
-                const activeInventar = await getActiveInventar(inventarIdParam);
+                const choices = inventarIdParam ? [] : await getOpenInventareForScan();
+                setOpenInventare(choices);
+                const selectedId = inventarIdParam || (choices.length === 1 ? choices[0].id : null);
+                const activeInventar = selectedId ? await getActiveInventar(selectedId) : null;
                 setInventar(activeInventar);
+                setSelectedLagerplatz(null);
 
                 if (activeInventar) {
                     const plaetze = await getLagerplaetze(activeInventar.id);
                     setLagerplaetze(plaetze);
+                } else {
+                    setLagerplaetze([]);
                 }
             } catch (error) {
                 console.error("Scan-Daten konnten nicht geladen werden:", error);
@@ -188,6 +201,49 @@ export default function ScanPage() {
             playErrorBeep();
         } finally {
             setBarcode("");
+            scanInFlightRef.current = false;
+            setIsScanning(false);
+        }
+    };
+
+    const handleConfirmManual = async (ware: SollWare) => {
+        if (!inventar || !selectedLagerplatz || !user || ware.isNeu || ware.gescannt ||
+            isUeberprueft || scanInFlightRef.current || isReturningToOverview) return;
+        if (!window.confirm(`${ware.primarschluessel} ist physisch an Lagerplatz ${selectedLagerplatz} vorhanden? Manuell bestätigen?`)) return;
+
+        const inventarId = inventar.id;
+        const lagerplatzCode = selectedLagerplatz;
+        const requestVersion = ++refreshVersionRef.current;
+        scanInFlightRef.current = true;
+        setIsScanning(true);
+        setManualConfirmId(ware.id);
+        try {
+            const result = await confirmSollWareManually(inventarId, lagerplatzCode, ware.id);
+            setLastScanResult(result);
+            if (!result.success) {
+                playErrorBeep();
+                return;
+            }
+            try {
+                const [waren, plaetze] = await Promise.all([
+                    getSollWarenForLagerplatz(inventarId, lagerplatzCode),
+                    getLagerplaetze(inventarId),
+                ]);
+                if (requestVersion !== refreshVersionRef.current) return;
+                setSollWaren(waren);
+                setLagerplaetze(plaetze);
+            } catch {
+                setLastScanResult({
+                    success: true,
+                    scanTyp: "ok",
+                    message: "Ware manuell bestätigt. Anzeige konnte nicht aktualisiert werden; bitte Seite neu laden.",
+                });
+            }
+        } catch {
+            setLastScanResult({ success: false, error: "Manuelle Bestätigung fehlgeschlagen. Bitte Verbindung prüfen." });
+            playErrorBeep();
+        } finally {
+            setManualConfirmId(null);
             scanInFlightRef.current = false;
             setIsScanning(false);
         }
@@ -289,6 +345,30 @@ export default function ScanPage() {
         );
     }
 
+    if (!inventar && openInventare.length > 1 && !inventarIdParam) {
+        return (
+            <div className="mx-auto max-w-2xl space-y-4">
+                <h1 className="text-3xl font-bold">Inventar zum Scannen wählen</h1>
+                <p className="text-base-content/70">Mehrere Inventare sind gleichzeitig offen. Wähle das richtige Inventar, bevor Du einen Lagerplatz scannst.</p>
+                {openInventare.map((choice) => (
+                    <button
+                        key={choice.id}
+                        type="button"
+                        onClick={() => router.push(`/scan?inventarId=${choice.id}`)}
+                        className={`flex w-full items-center gap-3 rounded-box border p-5 text-left font-semibold ${choice.typ === "MUSTER"
+                            ? "border-sky-200 bg-sky-100 text-sky-950"
+                            : choice.typ === "SUBSTANZEN"
+                                ? "border-rose-200 bg-rose-100 text-rose-950"
+                                : "border-emerald-200 bg-emerald-100 text-emerald-950"}`}
+                    >
+                        {choice.typ === "MUSTER" ? <Package className="h-6 w-6" /> : choice.typ === "SUBSTANZEN" ? <FlaskConical className="h-6 w-6" /> : <Beaker className="h-6 w-6" />}
+                        {getInventarLabel(choice.typ)}
+                    </button>
+                ))}
+            </div>
+        );
+    }
+
     // Kein aktives Inventar
     if (!inventar) {
         return (
@@ -319,18 +399,21 @@ export default function ScanPage() {
             <div className="space-y-6">
                 <div className={`rounded-box border p-5 ${inventar.typ === "MUSTER"
                     ? "border-sky-200 bg-sky-100 text-sky-950"
-                    : "border-rose-200 bg-rose-100 text-rose-950"
-                    }`}>
+                    : inventar.typ === "SUBSTANZEN"
+                        ? "border-rose-200 bg-rose-100 text-rose-950"
+                        : "border-emerald-200 bg-emerald-100 text-emerald-950"}`}>
                     <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                         <div className="flex items-center gap-3">
                             <div className="rounded-xl bg-white/70 p-3">
                                 {inventar.typ === "MUSTER"
                                     ? <Package className="h-6 w-6" />
-                                    : <FlaskConical className="h-6 w-6" />}
+                                    : inventar.typ === "SUBSTANZEN"
+                                        ? <FlaskConical className="h-6 w-6" />
+                                        : <Beaker className="h-6 w-6" />}
                             </div>
                             <div>
                                 <p className="text-xs font-bold uppercase tracking-widest">
-                                    {inventar.typ === "MUSTER" ? "Muster-Inventar" : "RM/KM-Inventar (Substanzen)"}
+                                    {getInventarLabel(inventar.typ)}-Inventar
                                 </p>
                                 <h1 className="text-3xl font-bold">Lagerplatz wählen</h1>
                             </div>
@@ -485,6 +568,7 @@ export default function ScanPage() {
                         {currentLagerplatz?.raum && (
                             <p className="text-base-content/70">{currentLagerplatz.raum}</p>
                         )}
+                        <p className="text-xs text-base-content/70">{getInventarLabel(inventar.typ)}-Inventar</p>
                     </div>
                 </div>
                 <div className="badge badge-lg badge-primary gap-2">
@@ -556,6 +640,11 @@ export default function ScanPage() {
                             <span className="badge badge-info">{sollWaren.filter(w => w.isNeu).length} neu gefunden</span>
                         )}
                     </h2>
+                    {!isUeberprueft && unscannedCount > 0 && (
+                        <p className="text-sm text-base-content/70">
+                            Barcode nicht lesbar? Nur physisch vorhandene Waren mit «Bestätigen» manuell erfassen.
+                        </p>
+                    )}
 
                     <div className="overflow-x-auto">
                         <table className="table">
@@ -572,10 +661,25 @@ export default function ScanPage() {
                                 {sollWaren.filter(w => !w.isNeu && !w.gescannt).map((ware) => (
                                     <tr key={ware.id}>
                                         <td>
-                                            <span className="badge badge-ghost gap-1">
-                                                <Package className="w-3 h-3" />
-                                                Offen
-                                            </span>
+                                            <div className="flex items-center gap-2">
+                                                <span className="badge badge-ghost gap-1">
+                                                    <Package className="w-3 h-3" />
+                                                    Offen
+                                                </span>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => void handleConfirmManual(ware)}
+                                                    disabled={isUeberprueft || isScanning || isReturningToOverview}
+                                                    className="btn btn-outline btn-success btn-xs gap-1"
+                                                    title="Ware nach physischer Prüfung manuell bestätigen"
+                                                    aria-label={`${ware.primarschluessel} manuell bestätigen`}
+                                                >
+                                                    {manualConfirmId === ware.id
+                                                        ? <span className="loading loading-spinner loading-xs" />
+                                                        : <CheckCircle className="h-3 w-3" />}
+                                                    Bestätigen
+                                                </button>
+                                            </div>
                                         </td>
                                         <td className="font-mono">{ware.primarschluessel}</td>
                                         <td>{ware.bezeichnung || "-"}</td>
@@ -589,7 +693,7 @@ export default function ScanPage() {
                                             {ware.scanTyp === "ok" ? (
                                                 <span className="badge badge-success gap-1">
                                                     <CheckCircle className="w-3 h-3" />
-                                                    OK
+                                                    {ware.manuellBestaetigt ? "Manuell" : "OK"}
                                                 </span>
                                             ) : (
                                                 <span className="badge badge-warning gap-1">

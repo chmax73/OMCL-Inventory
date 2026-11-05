@@ -10,6 +10,7 @@ import { prisma } from "@/lib/prisma";
 import { requireAdminUser } from "@/lib/auth/identity";
 import { revalidatePath } from "next/cache";
 import { InventarTyp } from "@prisma/client";
+import { getInventarLabel } from "@/lib/inventory-types";
 
 // Typ für das Ergebnis der Inventar-Erstellung
 export type CreateInventarResult = {
@@ -18,7 +19,7 @@ export type CreateInventarResult = {
     error?: string;
 };
 
-// Neues Inventar erstellen (Muster oder Substanzen)
+// Pro Typ darf ein offenes Inventar existieren.
 export async function createInventar(typ: InventarTyp = InventarTyp.MUSTER): Promise<CreateInventarResult> {
     let user;
     try {
@@ -27,7 +28,7 @@ export async function createInventar(typ: InventarTyp = InventarTyp.MUSTER): Pro
         return { success: false, error: "Nur angemeldete Admins koennen Inventare erstellen." };
     }
 
-    if (typ !== InventarTyp.MUSTER && typ !== InventarTyp.SUBSTANZEN) {
+    if (!Object.values(InventarTyp).includes(typ)) {
         return { success: false, error: "Bitte einen gueltigen Inventartyp waehlen." };
     }
 
@@ -37,7 +38,7 @@ export async function createInventar(typ: InventarTyp = InventarTyp.MUSTER): Pro
             where: { abgeschlossen: false, archiviert: false, typ },
         });
 
-        const typLabel = typ === InventarTyp.MUSTER ? "Muster" : "RM & Substanzen";
+        const typLabel = getInventarLabel(typ);
         if (openInventar) {
             return {
                 success: false,

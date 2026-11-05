@@ -55,7 +55,7 @@ async function main() {
     console.log(`   ✓ ${normalUser.name} (User)`);
 
     // -------------------------------------------------------------------------
-    // 2. Inventare erstellen (Muster + Substanzen)
+    // 2. Drei voneinander unabhaengige Inventare erstellen
     // -------------------------------------------------------------------------
     console.log("📋 Erstelle Inventare...");
 
@@ -75,8 +75,17 @@ async function main() {
         },
     });
 
+    const inventarChemikalien = await prisma.inventar.create({
+        data: {
+            erstelltVonId: verantwortlicherUser.id,
+            typ: InventarTyp.CHEMIKALIEN_SAEULEN,
+            abgeschlossen: false,
+        },
+    });
+
     console.log(`   ✓ Muster-Inventar erstellt (ID: ${inventarMuster.id.substring(0, 8)}...)`);
     console.log(`   ✓ Substanzen-Inventar erstellt (ID: ${inventarSubstanzen.id.substring(0, 8)}...)`);
+    console.log(`   ✓ Chemikalien und Saeulen erstellt (ID: ${inventarChemikalien.id.substring(0, 8)}...)`);
 
     // -------------------------------------------------------------------------
     // 3. SOLL-Waren (aus LIMS-Export)
@@ -181,6 +190,17 @@ async function main() {
             expDatum: null,
             bearbStatus: BearbStatus.vernichtet,
         },
+        // Chemikalien und Saeulen nutzen dieselben Warentypen und S-Barcodes.
+        {
+            inventarId: inventarChemikalien.id,
+            typ: WareTyp.substanz,
+            primarschluessel: "S-1865-035-01",
+            lagerplatzCode: "3103",
+            raum: null,
+            bezeichnung: "HPLC-Saeule",
+            temperatur: "HPLC-Saeulen",
+            expDatum: null,
+        },
     ];
 
     for (const ware of sollWaren) {
@@ -270,6 +290,14 @@ async function main() {
             inventarId: inventarSubstanzen.id,
             details: JSON.stringify({ erstellt_von: verantwortlicherUser.name, typ: "SUBSTANZEN" }),
         },
+        {
+            userId: verantwortlicherUser.id,
+            aktion: "inventar_erstellt",
+            entitaet: "inventar",
+            referenzId: inventarChemikalien.id,
+            inventarId: inventarChemikalien.id,
+            details: JSON.stringify({ erstellt_von: verantwortlicherUser.name, typ: "CHEMIKALIEN_SAEULEN" }),
+        },
     ];
 
     for (const entry of auditEntries) {
@@ -284,7 +312,7 @@ async function main() {
     console.log("\n✅ Seeding abgeschlossen!");
     console.log("   Erstellt:");
     console.log("   - 3 Benutzer");
-    console.log("   - 2 Inventare (Muster + Substanzen)");
+    console.log("   - 3 Inventare (Muster + Substanzen + Chemikalien und Saeulen)");
     console.log(`   - ${sollWaren.length} SOLL-Waren`);
     console.log(`   - ${istScans.length} IST-Scans`);
     console.log(`   - ${abweichungen.length} Abweichungen`);

@@ -10,8 +10,10 @@
 import { prisma } from "@/lib/prisma";
 import { requireAuthenticatedAppUser } from "@/lib/auth/identity";
 import { isValidBarcode } from "@/lib/barcode-validation";
+import { isSubstanceInventory } from "@/lib/inventory-types";
 import { OK_SCAN_WHERE, SCANNABLE_SOLL_WHERE } from "@/lib/inventory-progress";
-import { getWrongLocationScanResult, NON_WRONG_SCAN_WHERE } from "@/lib/scan-location";
+import { getFoundWareError } from "@/lib/manual-confirmation";
+import { getWrongInventoryScanResult, getWrongLocationScanResult, NON_WRONG_SCAN_WHERE } from "@/lib/scan-location";
 import { revalidatePath } from "next/cache";
 import { ScanTyp, BearbStatus, InventarTyp } from "@prisma/client";
 
@@ -43,6 +45,7 @@ export type SollWare = {
     gescannt: boolean;
     scanTyp: ScanTyp | null;
     isNeu: boolean; // true wenn nicht im SOLL-Bestand
+    manuellBestaetigt: boolean;
 };
 
 // Typ für das Scan-Ergebnis
@@ -53,19 +56,24 @@ export type ScanResult = {
     error?: string;
 };
 
-// Inventar laden (per ID oder erstes offenes)
-export async function getActiveInventar(inventarId?: string): Promise<ActiveInventar | null> {
+// Bei parallelen Inventaren muss die Person den Typ bewusst auswaehlen.
+export async function getOpenInventareForScan(): Promise<{ id: string; typ: InventarTyp }[]> {
+    await requireAuthenticatedAppUser();
+    return prisma.inventar.findMany({
+        where: { abgeschlossen: false, archiviert: false },
+        select: { id: true, typ: true },
+        orderBy: { erstelltAm: "desc" },
+    });
+}
+
+// Inventar ausschliesslich per ID laden, nie ein beliebiges offenes auswaehlen.
+export async function getActiveInventar(inventarId: string): Promise<ActiveInventar | null> {
     await requireAuthenticatedAppUser();
 
-    const inventar = inventarId
-        ? await prisma.inventar.findFirst({
-            where: { id: inventarId, abgeschlossen: false, archiviert: false },
-            include: { _count: { select: { sollWaren: { where: SCANNABLE_SOLL_WHERE } } } },
-        })
-        : await prisma.inventar.findFirst({
-            where: { abgeschlossen: false, archiviert: false },
-            include: { _count: { select: { sollWaren: { where: SCANNABLE_SOLL_WHERE } } } },
-        });
+    const inventar = await prisma.inventar.findFirst({
+        where: { id: inventarId, abgeschlossen: false, archiviert: false },
+        include: { _count: { select: { sollWaren: { where: SCANNABLE_SOLL_WHERE } } } },
+    });
 
     if (!inventar) return null;
 
@@ -112,7 +120,6 @@ export async function getLagerplaetze(inventarId: string): Promise<LagerplatzInf
             lagerplatzCode: true,
         },
     });
-
     // Überprüfte Lagerplätze laden
     const ueberpruefteLagerplaetze = await prisma.lagerplatzUeberprueft.findMany({
         where: { inventarId },
@@ -183,6 +190,17 @@ export async function getSollWarenForLagerplatz(
             scanTyp: true,
         },
     });
+    const manualEntries = istWaren.length > 0
+        ? await prisma.auditTrail.findMany({
+            where: {
+                inventarId,
+                aktion: "ware_manuell_bestaetigt",
+                referenzId: { in: istWaren.map((ist) => ist.id) },
+            },
+            select: { referenzId: true },
+        })
+        : [];
+    const manualScanIds = new Set(manualEntries.map((entry) => entry.referenzId));
 
     // Map für schnellen Lookup
     const istMap = new Map(istWaren.map((i) => [i.primarschluessel, { scanTyp: i.scanTyp, id: i.id }]));
@@ -196,6 +214,7 @@ export async function getSollWarenForLagerplatz(
         gescannt: istMap.has(soll.primarschluessel),
         scanTyp: istMap.get(soll.primarschluessel)?.scanTyp || null,
         isNeu: false,
+        manuellBestaetigt: manualScanIds.has(istMap.get(soll.primarschluessel)?.id ?? ""),
     }));
 
     // NEU gefundene Waren hinzufügen (nicht im SOLL-Bestand)
@@ -210,11 +229,115 @@ export async function getSollWarenForLagerplatz(
                 gescannt: true,
                 scanTyp: ist.scanTyp,
                 isNeu: true,
+                manuellBestaetigt: false,
             });
         }
     }
 
     return result;
+}
+
+// Beide Erfassungswege sperren dieselbe SOLL-Zeile, damit parallele Klicks/Scans nicht doppelt zählen.
+async function recordFoundWare(
+    inventarId: string,
+    lagerplatzCode: string,
+    sollWareId: string,
+    user: { id: string },
+    manual: boolean
+): Promise<ScanResult> {
+    const result = await prisma.$transaction(async (tx) => {
+        const locked = await tx.$queryRaw<{ id: string }[]>`
+            SELECT id FROM ware_soll WHERE id = ${sollWareId} FOR UPDATE
+        `;
+        const ware = locked.length > 0
+            ? await tx.wareSoll.findUnique({
+                where: { id: sollWareId },
+                select: { inventarId: true, lagerplatzCode: true, bearbStatus: true, primarschluessel: true },
+            })
+            : null;
+        const inventoryOpen = await tx.inventar.findFirst({
+            where: { id: inventarId, abgeschlossen: false, archiviert: false },
+            select: { id: true },
+        });
+        const locationChecked = await tx.lagerplatzUeberprueft.findUnique({
+            where: { inventarId_lagerplatzCode: { inventarId, lagerplatzCode } },
+            select: { id: true },
+        });
+        const existing = ware && await tx.wareIst.findFirst({
+            where: { inventarId, primarschluessel: ware.primarschluessel, ...NON_WRONG_SCAN_WHERE },
+            select: { id: true },
+        });
+        const error = getFoundWareError({
+            inventoryOpen: !!inventoryOpen,
+            ware,
+            inventarId,
+            lagerplatzCode,
+            locationChecked: !!locationChecked,
+            alreadyRecorded: !!existing,
+        });
+        if (error || !ware) return { success: false, error: error ?? "Ware nicht gefunden." };
+
+        const scan = await tx.wareIst.create({
+            data: {
+                inventarId,
+                lagerplatzCode,
+                primarschluessel: ware.primarschluessel,
+                userId: user.id,
+                scanTyp: ScanTyp.ok,
+            },
+        });
+        await tx.abweichung.deleteMany({
+            where: { inventarId, primarschluessel: ware.primarschluessel, typ: "fehlend" },
+        });
+        if (manual) {
+            await tx.auditTrail.create({
+                data: {
+                    inventarId,
+                    userId: user.id,
+                    aktion: "ware_manuell_bestaetigt",
+                    entitaet: "ware_ist",
+                    referenzId: scan.id,
+                    details: JSON.stringify({
+                        sollWareId,
+                        primarschluessel: ware.primarschluessel,
+                        lagerplatzCode,
+                    }),
+                },
+            });
+        }
+        return {
+            success: true,
+            scanTyp: ScanTyp.ok,
+            message: manual ? "Ware manuell bestätigt" : "Ware erfolgreich erfasst",
+        };
+    }, { timeout: 10_000 });
+
+    if (result.success) {
+        revalidatePath("/");
+        revalidatePath("/abweichungen");
+    }
+    return result;
+}
+
+// Eine gelistete SOLL-Ware ohne Barcode-Erfassung physisch bestaetigen.
+export async function confirmSollWareManually(
+    inventarId: string,
+    lagerplatzCode: string,
+    sollWareId: string
+): Promise<ScanResult> {
+    let user;
+    try {
+        user = await requireAuthenticatedAppUser();
+    } catch {
+        return { success: false, error: "Bitte zuerst mit einem aktiven Konto anmelden." };
+    }
+
+    try {
+        return await recordFoundWare(inventarId, lagerplatzCode, sollWareId, user, true);
+    } catch (error) {
+        console.error("Manuelle Bestätigung fehlgeschlagen:", error);
+        return { success: false, error: "Manuelle Bestätigung fehlgeschlagen. Bitte nochmals versuchen." };
+    }
 }
 
 // Barcode scannen und IST-Eintrag erstellen
@@ -240,8 +363,8 @@ export async function scanBarcode(
 
         // Barcode-Format validieren (typ-abhängig)
         if (!isValidBarcode(barcode, inventar.typ)) {
-            const erwartet = inventar.typ === InventarTyp.SUBSTANZEN
-                ? "S-XXXX oder S-XXXX-XXX"
+            const erwartet = isSubstanceInventory(inventar.typ)
+                ? "S-XXXX, S-XXXX-XXX oder S-XXXX-XXX-XX"
                 : "M-XXXXXX";
             return {
                 success: false,
@@ -277,6 +400,24 @@ export async function scanBarcode(
         let message: string;
 
         if (!sollWare) {
+            if (isSubstanceInventory(inventar.typ)) {
+                const otherWare = await prisma.wareSoll.findFirst({
+                    where: {
+                        primarschluessel: barcode,
+                        inventarId: { not: inventarId },
+                        inventar: {
+                            is: {
+                                abgeschlossen: false,
+                                archiviert: false,
+                                typ: { in: [InventarTyp.SUBSTANZEN, InventarTyp.CHEMIKALIEN_SAEULEN] },
+                            },
+                        },
+                    },
+                    select: { inventar: { select: { typ: true } } },
+                });
+                if (otherWare) return getWrongInventoryScanResult(otherWare.inventar.typ);
+            }
+
             // Prüfen ob Barcode als "vernichtet" im SOLL-Bestand existiert (anderer Lagerplatz)
             const vernichtetWare = await prisma.wareSoll.findFirst({
                 where: {
@@ -288,7 +429,7 @@ export async function scanBarcode(
 
             if (vernichtetWare) {
                 // Vernichtet/Eliminiert → nur Meldung, KEINE Abweichung, KEIN IST-Eintrag
-                const vernichtetLabel = inventar.typ === InventarTyp.SUBSTANZEN ? "Eliminiert" : "Vernichtet in LIMS";
+                const vernichtetLabel = isSubstanceInventory(inventar.typ) ? "Eliminiert" : "Vernichtet in LIMS";
                 return {
                     success: true,
                     scanTyp: ScanTyp.neu,
@@ -310,7 +451,7 @@ export async function scanBarcode(
             });
         } else if (sollWare.bearbStatus === BearbStatus.vernichtet) {
             // Vernichtete/Eliminierte Ware am aktuellen Lagerplatz gescannt → nur Info
-            const vernichtetLabel = inventar.typ === InventarTyp.SUBSTANZEN ? "Eliminiert" : "Vernichtet in LIMS";
+            const vernichtetLabel = isSubstanceInventory(inventar.typ) ? "Eliminiert" : "Vernichtet in LIMS";
             return {
                 success: true,
                 scanTyp: ScanTyp.neu,
@@ -321,9 +462,7 @@ export async function scanBarcode(
             const wrongLocation = getWrongLocationScanResult(sollWare.lagerplatzCode, lagerplatzCode);
             if (wrongLocation) return wrongLocation;
 
-            // Alles OK
-            scanTyp = ScanTyp.ok;
-            message = "Ware erfolgreich erfasst";
+            return await recordFoundWare(inventarId, lagerplatzCode, sollWare.id, user, false);
         }
 
         // IST-Eintrag erstellen
@@ -336,18 +475,6 @@ export async function scanBarcode(
                 scanTyp,
             },
         });
-
-        // Falls eine "fehlend"-Abweichung für dieses Produkt existiert → entfernen
-        // (z.B. nach Wiedereröffnung eines Lagerplatzes und erneutem Scan)
-        if (scanTyp === ScanTyp.ok) {
-            await prisma.abweichung.deleteMany({
-                where: {
-                    inventarId,
-                    primarschluessel: barcode,
-                    typ: "fehlend",
-                },
-            });
-        }
 
         // Dashboard-Zaehler aktuell halten, ohne die laufende Scan-Seite neu zu laden.
         revalidatePath("/");

@@ -8,6 +8,7 @@
 
 import { prisma } from "@/lib/prisma";
 import { requireAdminUser } from "@/lib/auth/identity";
+import { getInventarLabel } from "@/lib/inventory-types";
 
 // Typ für einen Audit-Eintrag
 export type AuditEntry = {
@@ -82,6 +83,7 @@ export async function getInventareForFilter(): Promise<{ id: string; label: stri
         orderBy: { erstelltAm: "desc" },
         select: {
             id: true,
+            typ: true,
             erstelltAm: true,
             abgeschlossen: true,
         },
@@ -89,6 +91,6 @@ export async function getInventareForFilter(): Promise<{ id: string; label: stri
 
     return inventare.map(inv => ({
         id: inv.id,
-        label: `${new Date(inv.erstelltAm).toLocaleDateString("de-CH")} ${inv.abgeschlossen ? "(abgeschlossen)" : "(offen)"}`,
+        label: `${getInventarLabel(inv.typ)} – ${new Date(inv.erstelltAm).toLocaleDateString("de-CH")} ${inv.abgeschlossen ? "(abgeschlossen)" : "(offen)"}`,
     }));
 }

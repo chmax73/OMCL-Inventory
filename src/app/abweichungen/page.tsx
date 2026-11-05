@@ -25,6 +25,7 @@ import {
     type OpenAbweichungItem,
 } from "./actions";
 import { AbweichungStatus, AbweichungTyp, InventarTyp } from "@prisma/client";
+import { getInventarLabel } from "@/lib/inventory-types";
 
 export default function AbweichungenPage() {
     const router = useRouter();
@@ -242,6 +243,7 @@ export default function AbweichungenPage() {
                             <option value="alle">Alle Inventare</option>
                             <option value={InventarTyp.MUSTER}>Muster</option>
                             <option value={InventarTyp.SUBSTANZEN}>RM &amp; Substanzen</option>
+                            <option value={InventarTyp.CHEMIKALIEN_SAEULEN}>Chemikalien und Säulen</option>
                         </select>
 
                         {/* Typ-Filter */}
@@ -306,7 +308,7 @@ export default function AbweichungenPage() {
                                                 key={a.id}
                                                 className={a.status !== "offen" ? "opacity-75" : ""}
                                             >
-                                                <td>{a.inventarTyp === InventarTyp.MUSTER ? "Muster" : "RM & Substanzen"}</td>
+                                                <td>{getInventarLabel(a.inventarTyp)}</td>
                                                 <td>
                                                     {a.status === "bestaetigt" ? (
                                                         <span className="badge badge-success gap-1">

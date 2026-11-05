@@ -35,6 +35,7 @@ function getAktionLabel(aktion: string): string {
         case "inventar_abgeschlossen": return "Inventar abgeschlossen";
         case "excel_upload": return "Excel hochgeladen";
         case "barcode_gescannt": return "Barcode gescannt";
+        case "ware_manuell_bestaetigt": return "Ware manuell bestätigt";
         case "abweichung_erstellt": return "Abweichung erfasst";
         case "abweichung_bestaetigt": return "Abweichung bestätigt";
         case "lagerplatz_ueberprueft": return "Lagerplatz überprüft";
@@ -95,6 +96,8 @@ export default function AuditPage() {
                 return Package;
             case "barcode_gescannt":
                 return ScanBarcode;
+            case "ware_manuell_bestaetigt":
+                return CheckCircle;
             case "abweichung_erstellt":
             case "abweichung_bestaetigt":
                 return AlertTriangle;
@@ -118,6 +121,7 @@ export default function AuditPage() {
             case "abweichung_bestaetigt":
                 return "text-warning";
             case "lagerplatz_ueberprueft":
+            case "ware_manuell_bestaetigt":
                 return "text-success";
             case "lagerplatz_wiedereroeffnet":
                 return "text-warning";

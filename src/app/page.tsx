@@ -12,7 +12,7 @@ export const dynamic = "force-dynamic";
 
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { ClipboardPlus, ScanBarcode, AlertTriangle, CheckCircle, Lock, FileText, ListChecks, Archive, FlaskConical, Package } from "lucide-react";
+import { ClipboardPlus, ScanBarcode, AlertTriangle, CheckCircle, Lock, FileText, ListChecks, Archive, FlaskConical, Package, Beaker } from "lucide-react";
 import { getDashboardStats, getInventarList, type InventarListItem } from "./actions";
 import ArchiveButton from "@/components/ArchiveButton";
 import { getVerifiedIdentity } from "@/lib/auth/identity";
@@ -127,11 +127,12 @@ export default async function Dashboard() {
   if (!identity?.appUser) redirect("/auth/login");
   const canCreate = identity?.appUser?.rolle === "admin";
 
-  // Daten parallel aus der Datenbank laden (Muster + Substanzen getrennt)
-  const [stats, musterInventare, substanzenInventare] = await Promise.all([
+  // Alle drei Inventartypen bleiben unabhaengig voneinander.
+  const [stats, musterInventare, substanzenInventare, chemikalienInventare] = await Promise.all([
     getDashboardStats(),
     getInventarList("MUSTER"),
     getInventarList("SUBSTANZEN"),
+    getInventarList("CHEMIKALIEN_SAEULEN"),
   ]);
 
   return (
@@ -189,7 +190,7 @@ export default async function Dashboard() {
       </div>
 
       {/* Muster-Inventare */}
-      <div className="card bg-base-200 shadow-sm">
+      <div className="card border border-sky-200 bg-sky-100 shadow-sm">
         <div className="card-body">
           <div className="flex items-center justify-between">
             <h2 className="card-title gap-2">
@@ -208,7 +209,7 @@ export default async function Dashboard() {
       </div>
 
       {/* RM & Substanzen-Inventare */}
-      <div className="card bg-base-200 shadow-sm">
+      <div className="card border border-rose-200 bg-rose-100 shadow-sm">
         <div className="card-body">
           <div className="flex items-center justify-between">
             <h2 className="card-title gap-2">
@@ -223,6 +224,24 @@ export default async function Dashboard() {
             )}
           </div>
           <InventarTabelle inventare={substanzenInventare} neuLink="/inventar/neu?typ=SUBSTANZEN" label="RM & Substanzen" canCreate={canCreate} />
+        </div>
+      </div>
+      {/* Chemikalien und Saeulen */}
+      <div className="card bg-emerald-50 shadow-sm">
+        <div className="card-body">
+          <div className="flex items-center justify-between">
+            <h2 className="card-title gap-2">
+              <Beaker className="w-5 h-5 text-emerald-800" />
+              Chemikalien und Säulen
+            </h2>
+            {canCreate && (
+              <Link href="/inventar/neu?typ=CHEMIKALIEN_SAEULEN" className="btn btn-sm bg-emerald-100 text-emerald-950 hover:bg-emerald-200 gap-1">
+                <ClipboardPlus className="w-4 h-4" />
+                Neues Inventar
+              </Link>
+            )}
+          </div>
+          <InventarTabelle inventare={chemikalienInventare} neuLink="/inventar/neu?typ=CHEMIKALIEN_SAEULEN" label="Chemikalien und Säulen" canCreate={canCreate} />
         </div>
       </div>
     </div>

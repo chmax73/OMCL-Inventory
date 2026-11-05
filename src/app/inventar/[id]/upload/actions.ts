@@ -10,6 +10,8 @@
 import { prisma } from "@/lib/prisma";
 import { requireAdminUser } from "@/lib/auth/identity";
 import { canImportIntoInventory } from "@/lib/import-permission";
+import { chemicalLocationSkipReason } from "@/lib/chemical-import";
+import { getInventarLabel, isSubstanceInventory } from "@/lib/inventory-types";
 import { revalidatePath } from "next/cache";
 // xlsx wird dynamisch importiert um SSR-Fehler zu vermeiden (location is not defined)
 import { WareTyp, BearbStatus, InventarTyp } from "@prisma/client";
@@ -32,6 +34,8 @@ export type UploadResult = {
     imported?: number;
     skipped?: number;
     skippedBestellt?: number;
+    skippedNoLocation?: number;
+    skippedRack?: number;
     vernichtet?: number;
     errors?: string[];
     error?: string;
@@ -127,7 +131,8 @@ export async function uploadExcel(
             return { success: false, error: "Abgeschlossene oder archivierte Inventare koennen nicht importiert werden." };
         }
 
-        const istSubstanzen = inventar.typ === InventarTyp.SUBSTANZEN;
+        const istSubstanzen = isSubstanceInventory(inventar.typ);
+        const istChemikalien = inventar.typ === InventarTyp.CHEMIKALIEN_SAEULEN;
 
         // Datei aus FormData holen
         const file = formData.get("file") as File;
@@ -164,6 +169,7 @@ export async function uploadExcel(
         let skippedBestellt = 0;
         let skippedNoPK = 0;
         let skippedNoLP = 0;
+        let skippedRack = 0;
         let skippedLotStatus = 0;
 
         for (let i = 0; i < rawData.length; i++) {
@@ -173,7 +179,7 @@ export async function uploadExcel(
 
             if (istSubstanzen) {
                 // ============================================================
-                // SUBSTANZEN: Spalten-Mapping
+                // BEIDE S-INVENTARE: Spalten-Mapping
                 // Interne Nr. → primarschluessel (Barcode S-xxxx)
                 // Standort → lagerplatzCode
                 // Name → bezeichnung
@@ -226,6 +232,20 @@ export async function uploadExcel(
                 }
 
                 const isEliminiert = lotStatus === BearbStatus.vernichtet;
+
+                if (istChemikalien) {
+                    const reason = chemicalLocationSkipReason(lagerplatzCode, isEliminiert);
+                    if (reason === "rack") {
+                        skippedRack++;
+                        if (skippedRack <= 3) errors.push(`Zeile ${lineNum}: Fach/Rack 1/2 uebersprungen`);
+                        continue;
+                    }
+                    if (reason === "missing") {
+                        skippedNoLP++;
+                        if (skippedNoLP <= 3) errors.push(`Zeile ${lineNum}: Standort fehlt`);
+                        continue;
+                    }
+                }
 
                 if (!lagerplatzCode && !isEliminiert) {
                     skippedNoLP++;
@@ -325,7 +345,7 @@ export async function uploadExcel(
         }
 
         // Debug-Info zusammenstellen
-        const debugInfo = `Typ: ${istSubstanzen ? "Substanzen" : "Muster"} | Spalten: ${firstRowKeys.join(", ")} | Total: ${rawData.length} | Bestellt: ${skippedBestellt} | Lot-Skip: ${skippedLotStatus} | Ohne PK: ${skippedNoPK} | Ohne LP: ${skippedNoLP} | Gültig: ${rows.length}`;
+        const debugInfo = `Typ: ${getInventarLabel(inventar.typ)} | Spalten: ${firstRowKeys.join(", ")} | Total: ${rawData.length} | Bestellt: ${skippedBestellt} | Lot-Skip: ${skippedLotStatus} | Ohne PK: ${skippedNoPK} | Ohne LP: ${skippedNoLP} | Fach/Rack: ${skippedRack} | Gültig: ${rows.length}`;
         console.log("[UPLOAD DEBUG]", debugInfo);
 
         if (rows.length === 0) {
@@ -374,8 +394,10 @@ export async function uploadExcel(
         return {
             success: true,
             imported: rows.length,
-            skipped: errors.length,
+            skipped: istChemikalien ? skippedNoLP + skippedRack + skippedNoPK + skippedLotStatus : errors.length,
             skippedBestellt: skippedBestellt > 0 ? skippedBestellt : undefined,
+            skippedNoLocation: skippedNoLP > 0 ? skippedNoLP : undefined,
+            skippedRack: skippedRack > 0 ? skippedRack : undefined,
             vernichtet: vernichtetCount > 0 ? vernichtetCount : undefined,
             errors: errors.length > 0 ? errors : undefined,
             debug: debugInfo,

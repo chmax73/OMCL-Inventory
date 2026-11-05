@@ -24,10 +24,11 @@ enum UserRole {
   user           // Kann nur scannen und Abweichungen melden
 }
 
-// Inventartyp: Unterscheidet Muster- und Substanzen-Inventare
+// Inventartyp: Drei unabhaengige Inventare koennen gleichzeitig offen sein
 enum InventarTyp {
-  MUSTER     // Muster-Inventar (Barcode-Präfix: M-)
-  SUBSTANZEN // Substanzen-Inventar (Barcode-Präfix: S-)
+  MUSTER               // Muster-Inventar (Barcode-Präfix: M-)
+  SUBSTANZEN           // RM & Substanzen (Barcode-Präfix: S-)
+  CHEMIKALIEN_SAEULEN  // Chemikalien und Saeulen (Barcode-Präfix: S-)
 }
 
 // Warentyp: Unterscheidet zwischen Mustern und Substanzen
