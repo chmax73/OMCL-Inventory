@@ -10,6 +10,7 @@
 import { prisma } from "@/lib/prisma";
 import { requireAdminUser } from "@/lib/auth/identity";
 import { OK_SCAN_WHERE, SCANNABLE_SOLL_WHERE } from "@/lib/inventory-progress";
+import { getCloseWarnings } from "@/lib/inventory-close-policy";
 import { revalidatePath } from "next/cache";
 
 // Typ für den Abschluss-Status
@@ -31,7 +32,11 @@ export async function getAbschlussStatus(inventarId: string): Promise<AbschlussS
     await requireAdminUser();
 
     // Statistiken laden
-    const [sollWaren, istScans, abweichungen, lagerplaetzeUeberprueft] = await Promise.all([
+    const [inventar, sollWaren, istScans, abweichungen, lagerplaetzeUeberprueft] = await Promise.all([
+        prisma.inventar.findFirst({
+            where: { id: inventarId, abgeschlossen: false, archiviert: false },
+            select: { id: true },
+        }),
         prisma.wareSoll.count({ where: { inventarId, ...SCANNABLE_SOLL_WHERE } }),
         prisma.wareIst.count({ where: { inventarId, ...OK_SCAN_WHERE } }),
         prisma.abweichung.findMany({
@@ -61,19 +66,10 @@ export async function getAbschlussStatus(inventarId: string): Promise<AbschlussS
         abweichungenOffen,
     };
 
-    // Gründe sammeln, warum nicht abgeschlossen werden kann
-    const reasons: string[] = [];
-
-    if (lagerplaetzeUeberprueft < lagerplaetzeTotal) {
-        reasons.push(`${lagerplaetzeTotal - lagerplaetzeUeberprueft} Lagerplätze sind noch nicht überprüft`);
-    }
-
-    if (abweichungenOffen > 0) {
-        reasons.push(`${abweichungenOffen} Abweichungen sind noch offen`);
-    }
+    const reasons = getCloseWarnings(stats);
 
     return {
-        canClose: reasons.length === 0,
+        canClose: !!inventar,
         reasons,
         stats,
     };
@@ -97,14 +93,11 @@ export async function closeInventar(inventarId: string): Promise<{ success: bool
             return { success: false, error: "Nur offene, nicht archivierte Inventare koennen abgeschlossen werden." };
         }
 
-        // Status prüfen
+        // Offene Punkte sind fuer Admins eine Warnung, kein Abschluss-Verbot.
         const status = await getAbschlussStatus(inventarId);
 
         if (!status.canClose) {
-            return {
-                success: false,
-                error: "Inventar kann noch nicht abgeschlossen werden: " + status.reasons.join(", "),
-            };
+            return { success: false, error: "Inventar wurde bereits abgeschlossen oder archiviert." };
         }
 
         // Status und Audit-Protokoll werden gemeinsam gespeichert oder gar nicht.
@@ -121,7 +114,11 @@ export async function closeInventar(inventarId: string): Promise<{ success: bool
                     entitaet: "inventar",
                     referenzId: inventarId,
                     inventarId,
-                    details: JSON.stringify(status.stats),
+                    details: JSON.stringify({
+                        ...status.stats,
+                        vorzeitigAbgeschlossen: status.reasons.length > 0,
+                        offenePunkte: status.reasons,
+                    }),
                 },
             });
             return true;

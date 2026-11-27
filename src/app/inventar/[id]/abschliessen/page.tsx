@@ -49,7 +49,12 @@ export default function AbschliessenPage() {
 
     // Inventar abschliessen
     const handleClose = async () => {
-        if (user?.rolle !== "admin") return;
+        if (user?.rolle !== "admin" || !status?.canClose || isClosing) return;
+        if (status.reasons.length > 0 && !window.confirm(
+            `Dieses Inventar ist noch nicht fertig:\n\n${status.reasons.join("\n")}\n\n` +
+            "Trotzdem abschliessen? Danach kann darin nicht weiter gescannt werden. " +
+            "Ungeprüfte Lagerplätze erzeugen nicht automatisch Abweichungen."
+        )) return;
 
         setIsClosing(true);
         setError(null);
@@ -192,7 +197,7 @@ export default function AbschliessenPage() {
             </div>
 
             {/* Status-Anzeige */}
-            {status.canClose ? (
+            {status.canClose && status.reasons.length === 0 ? (
                 <div className="alert alert-success">
                     <CheckCircle className="w-6 h-6" />
                     <div>
@@ -204,12 +209,18 @@ export default function AbschliessenPage() {
                 <div className="alert alert-warning">
                     <AlertTriangle className="w-6 h-6" />
                     <div>
-                        <h3 className="font-bold">Noch nicht bereit</h3>
-                        <ul className="list-disc list-inside mt-2">
-                            {status.reasons.map((reason, i) => (
-                                <li key={i}>{reason}</li>
-                            ))}
-                        </ul>
+                        <h3 className="font-bold">{status.canClose ? "Noch offene Punkte" : "Inventar nicht mehr offen"}</h3>
+                        {status.canClose ? (
+                            <>
+                                <ul className="list-disc list-inside mt-2">
+                                    {status.reasons.map((reason) => <li key={reason}>{reason}</li>)}
+                                </ul>
+                                <p className="mt-2">
+                                    Als Admin kannst Du trotzdem abschliessen. Danach ist kein weiterer Scan möglich;
+                                    ungeprüfte Lagerplätze erzeugen nicht automatisch Abweichungen.
+                                </p>
+                            </>
+                        ) : <p>Nur offene, nicht archivierte Inventare können abgeschlossen werden.</p>}
                     </div>
                 </div>
             )}
@@ -240,7 +251,7 @@ export default function AbschliessenPage() {
                     ) : (
                         <>
                             <Lock className="w-5 h-5" />
-                            Inventar abschliessen
+                            {status.reasons.length > 0 ? "Trotz offener Punkte abschliessen" : "Inventar abschliessen"}
                         </>
                     )}
                 </button>
