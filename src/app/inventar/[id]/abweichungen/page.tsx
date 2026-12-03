@@ -18,6 +18,7 @@ import {
     Search,
     RefreshCw,
     ArrowLeft,
+    FileSpreadsheet,
 } from "lucide-react";
 import { useUser } from "@/context/UserContext";
 import {
@@ -32,6 +33,8 @@ import {
 } from "@/app/abweichungen/actions";
 import { AbweichungStatus, AbweichungTyp } from "@prisma/client";
 import { sortAbweichungen } from "@/lib/abweichung-sort";
+import { downloadAbweichungenExcel } from "@/lib/abweichung-export";
+import AbweichungMobileCard from "@/components/AbweichungMobileCard";
 
 export default function InventarAbweichungenPage() {
     const router = useRouter();
@@ -53,6 +56,7 @@ export default function InventarAbweichungenPage() {
     const [filterTyp, setFilterTyp] = useState<AbweichungTyp | "alle">("alle");
     const [filterStatus, setFilterStatus] = useState<AbweichungStatus | "alle">("alle");
     const [sortBy, setSortBy] = useState<"lagerplatz" | "barcode">("lagerplatz");
+    const [isExporting, setIsExporting] = useState(false);
 
     // Modal State
     const [selectedAbweichung, setSelectedAbweichung] = useState<AbweichungItem | null>(null);
@@ -183,6 +187,19 @@ export default function InventarAbweichungenPage() {
         return true;
     }), sortBy);
 
+    const handleExport = async () => {
+        if (!filteredAbweichungen.length || isExporting) return;
+        setIsExporting(true);
+        setActionError(null);
+        try {
+            await downloadAbweichungenExcel(filteredAbweichungen, false);
+        } catch {
+            setActionError("Excel-Datei konnte nicht erstellt werden. Bitte nochmals versuchen.");
+        } finally {
+            setIsExporting(false);
+        }
+    };
+
     // Typ-Label und Farbe
     const getTypInfo = (typ: AbweichungTyp) => {
         switch (typ) {
@@ -219,15 +236,15 @@ export default function InventarAbweichungenPage() {
     return (
         <div className="space-y-6">
             {/* Header */}
-            <div className="flex items-center justify-between">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <div className="flex items-center gap-4">
                     <button onClick={() => router.back()} className="btn btn-ghost btn-circle">
                         <ArrowLeft className="w-5 h-5" />
                     </button>
                     <h1 className="text-3xl font-bold">Abweichungen</h1>
                 </div>
-                {stats && (
-                    <div className="flex gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                    {stats && (<>
                         <span className="badge badge-lg badge-error gap-1">
                             {stats.offen} offen
                         </span>
@@ -237,8 +254,17 @@ export default function InventarAbweichungenPage() {
                         <span className="badge badge-lg badge-ghost gap-1">
                             {stats.verworfen} verworfen
                         </span>
+                    </>)}
+                    <button
+                        type="button"
+                        className="btn btn-outline btn-sm gap-2 sm:ml-2"
+                        onClick={() => void handleExport()}
+                        disabled={filteredAbweichungen.length === 0 || isExporting}
+                    >
+                        {isExporting ? <span className="loading loading-spinner loading-xs" /> : <FileSpreadsheet className="h-4 w-4" />}
+                        Excel exportieren
+                    </button>
                     </div>
-                )}
             </div>
 
             {/* Filter */}
@@ -250,7 +276,7 @@ export default function InventarAbweichungenPage() {
                             <li key={candidate.id}>{candidate.primarschluessel} – Lagerplatz {candidate.sollLagerplatz}</li>
                         ))}
                     </ul>
-                    <button type="button" className="btn btn-outline btn-sm mt-3 gap-2" disabled={isReconciling || isConfirming} onClick={() => void handleReconcile()}>
+                    <button type="button" className="btn btn-outline btn-sm mt-3 h-auto min-h-11 w-full gap-2 whitespace-normal sm:w-auto" disabled={isReconciling || isConfirming} onClick={() => void handleReconcile()}>
                         {isReconciling ? <span className="loading loading-spinner loading-xs" /> : <RefreshCw className="w-4 h-4" />}
                         Geprüfte Abweichungen verwerfen
                     </button>
@@ -259,8 +285,8 @@ export default function InventarAbweichungenPage() {
             {reconcileMessage && <div className="alert alert-success">{reconcileMessage}</div>}
             <div className="card bg-base-200">
                 <div className="card-body p-4">
-                    <div className="flex flex-wrap gap-4">
-                        <div className="form-control flex-1 min-w-[200px]">
+                    <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:gap-4">
+                        <div className="form-control w-full min-w-0 sm:min-w-[200px] sm:flex-1">
                             <div className="input-group">
                                 <span className="bg-base-300">
                                     <Search className="w-5 h-5" />
@@ -275,7 +301,7 @@ export default function InventarAbweichungenPage() {
                             </div>
                         </div>
                         <select
-                            className="select select-bordered"
+                            className="select select-bordered w-full sm:w-auto"
                             value={filterTyp}
                             onChange={(e) => setFilterTyp(e.target.value as AbweichungTyp | "alle")}
                         >
@@ -285,7 +311,7 @@ export default function InventarAbweichungenPage() {
                             <option value="neu">Neu gefunden</option>
                         </select>
                         <select
-                            className="select select-bordered"
+                            className="select select-bordered w-full sm:w-auto"
                             value={filterStatus}
                             onChange={(e) => setFilterStatus(e.target.value as AbweichungStatus | "alle")}
                         >
@@ -295,7 +321,7 @@ export default function InventarAbweichungenPage() {
                             <option value="verworfen">Verworfen</option>
                         </select>
                         <select
-                            className="select select-bordered"
+                            className="select select-bordered w-full sm:w-auto"
                             aria-label="Sortierung"
                             value={sortBy}
                             onChange={(e) => setSortBy(e.target.value as "lagerplatz" | "barcode")}
@@ -311,14 +337,37 @@ export default function InventarAbweichungenPage() {
 
             {/* Abweichungen-Liste */}
             <div className="card bg-base-200">
-                <div className="card-body">
+                <div className="card-body p-3 sm:p-6">
                     {filteredAbweichungen.length === 0 ? (
                         <div className="text-center py-8 text-base-content/50">
                             <CheckCircle className="w-12 h-12 mx-auto mb-2 opacity-50" />
                             <p>Keine Abweichungen gefunden</p>
                         </div>
                     ) : (
-                        <div className="overflow-x-auto">
+                        <>
+                        <div className="space-y-3 md:hidden">
+                            {filteredAbweichungen.map((a) => (
+                                <AbweichungMobileCard
+                                    key={a.id}
+                                    item={a}
+                                    disabled={isConfirming}
+                                    onConfirm={() => {
+                                        setSelectedAbweichung(a);
+                                        setSelectedAction("bestaetigt");
+                                        setKommentar("");
+                                        setConfirmError(null);
+                                    }}
+                                    onDiscard={() => {
+                                        setSelectedAbweichung(a);
+                                        setSelectedAction("verworfen");
+                                        setKommentar("");
+                                        setConfirmError(null);
+                                    }}
+                                    onReopen={() => void handleReopen(a)}
+                                />
+                            ))}
+                        </div>
+                        <div className="hidden overflow-x-auto md:block">
                             <table className="table">
                                 <thead>
                                     <tr>
@@ -411,6 +460,7 @@ export default function InventarAbweichungenPage() {
                                 </tbody>
                             </table>
                         </div>
+                        </>
                     )}
                 </div>
             </div>

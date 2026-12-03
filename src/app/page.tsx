@@ -39,7 +39,49 @@ function InventarTabelle({ inventare, neuLink, label, canCreate }: {
   }
 
   return (
-    <div className="overflow-x-auto">
+    <>
+    <div className="space-y-3 md:hidden">
+      {inventare.map((inv) => {
+        const fortschritt = inv.sollWaren > 0
+          ? Math.round((inv.istScans / inv.sollWaren) * 100)
+          : 0;
+        return (
+          <div key={inv.id} className="rounded-box border border-base-300 bg-base-100 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className={`badge ${inv.abgeschlossen ? "badge-success" : "badge-warning"}`}>
+                {inv.abgeschlossen ? "Abgeschlossen" : "Offen"}
+              </span>
+              <span className="text-sm text-base-content/70">
+                {new Date(inv.erstelltAm).toLocaleDateString("de-CH")}
+              </span>
+            </div>
+            <p className="mt-2 text-sm text-base-content/70">Erstellt von {inv.erstelltVon}</p>
+            <div className="mt-3 flex items-center gap-3">
+              <progress
+                className={`progress flex-1 ${inv.abgeschlossen ? "progress-success" : "progress-warning"}`}
+                value={fortschritt}
+                max="100"
+              />
+              <span className="text-sm font-semibold">{inv.istScans}/{inv.sollWaren}</span>
+            </div>
+            <div className="mt-4 flex flex-wrap gap-2">
+              <Link href={inv.abgeschlossen ? `/inventar/${inv.id}/report` : `/scan?inventarId=${inv.id}`} className="btn btn-primary btn-sm min-h-11">
+                {inv.abgeschlossen ? "Report" : "Weiter scannen"}
+              </Link>
+              <Link href={`/inventar/${inv.id}/abweichungen`} className="btn btn-warning btn-sm min-h-11">
+                Abweichungen
+              </Link>
+              {canCreate && (inv.abgeschlossen
+                ? <ArchiveButton inventarId={inv.id} />
+                : <Link href={`/inventar/${inv.id}/abschliessen`} className="btn btn-success btn-sm min-h-11">
+                    Abschliessen
+                  </Link>)}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+    <div className="hidden overflow-x-auto md:block">
       <table className="table">
         <thead>
           <tr>
@@ -118,6 +160,7 @@ function InventarTabelle({ inventare, neuLink, label, canCreate }: {
         </tbody>
       </table>
     </div>
+    </>
   );
 }
 

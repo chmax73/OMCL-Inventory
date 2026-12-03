@@ -604,7 +604,7 @@ export default function ScanPage() {
     return (
         <div className="space-y-6">
             {/* Header */}
-            <div className="flex items-center justify-between">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <div className="flex items-center gap-4">
                     <button onClick={handleBackToOverview} disabled={isScanning || isReturningToOverview} className="btn btn-ghost btn-sm">
                         <ArrowLeft className="w-5 h-5" />
@@ -628,12 +628,12 @@ export default function ScanPage() {
             {/* Barcode-Eingabe */}
             <div className="card bg-base-200">
                 <div className="card-body">
-                    <div className="flex gap-4">
+                    <div className="flex flex-col gap-3 sm:flex-row sm:gap-4">
                         <input
                             ref={barcodeInputRef}
                             type="text"
                             placeholder="Barcode scannen oder eingeben..."
-                            className="input input-bordered input-lg flex-1"
+                            className="input input-bordered input-lg w-full min-w-0 flex-1"
                             value={barcode}
                             onChange={(e) => setBarcode(e.target.value)}
                             onKeyDown={handleKeyDown}
@@ -642,7 +642,7 @@ export default function ScanPage() {
                         <button
                             onClick={handleScan}
                             disabled={!barcode.trim() || isScanning || isReturningToOverview || !!pendingMove}
-                            className="btn btn-primary btn-lg"
+                            className="btn btn-primary btn-lg w-full sm:w-auto"
                         >
                             {isScanning ? (
                                 <span className="loading loading-spinner"></span>
