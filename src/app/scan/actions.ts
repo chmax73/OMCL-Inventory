@@ -15,7 +15,7 @@ import { OK_SCAN_WHERE, SCANNABLE_SOLL_WHERE } from "@/lib/inventory-progress";
 import { getFoundWareError } from "@/lib/manual-confirmation";
 import { getWrongInventoryScanResult, getWrongLocationScanResult, NON_WRONG_SCAN_WHERE } from "@/lib/scan-location";
 import { revalidatePath } from "next/cache";
-import { ScanTyp, BearbStatus, InventarTyp } from "@prisma/client";
+import { ScanTyp, BearbStatus, InventarTyp, AbweichungTyp } from "@prisma/client";
 
 // Typ für das aktive Inventar
 export type ActiveInventar = {
@@ -286,9 +286,6 @@ async function recordFoundWare(
                 scanTyp: ScanTyp.ok,
             },
         });
-        await tx.abweichung.deleteMany({
-            where: { inventarId, primarschluessel: ware.primarschluessel, typ: "fehlend" },
-        });
         if (manual) {
             await tx.auditTrail.create({
                 data: {
@@ -317,6 +314,71 @@ async function recordFoundWare(
         revalidatePath("/abweichungen");
     }
     return result;
+}
+
+// Fehlort nur als Abweichung dokumentieren, niemals als gueltigen IST-Scan.
+async function recordWrongLocation(
+    inventarId: string,
+    sollWareId: string,
+    fundortCode: string,
+    userId: string
+): Promise<ScanResult> {
+    return prisma.$transaction(async (tx) => {
+        const locked = await tx.$queryRaw<{ id: string }[]>`
+            SELECT id FROM ware_soll WHERE id = ${sollWareId} FOR UPDATE
+        `;
+        const ware = locked.length && await tx.wareSoll.findUnique({
+            where: { id: sollWareId },
+            select: { inventarId: true, primarschluessel: true, lagerplatzCode: true, bearbStatus: true },
+        });
+        if (!ware || ware.inventarId !== inventarId || ware.bearbStatus === BearbStatus.vernichtet ||
+            ware.lagerplatzCode === fundortCode) {
+            return { success: false, error: "Fehlort-Fund konnte nicht geprüft werden." };
+        }
+        const inventar = await tx.inventar.findFirst({
+            where: { id: inventarId, abgeschlossen: false, archiviert: false },
+            select: { id: true },
+        });
+        if (!inventar) return { success: false, error: "Inventar ist nicht mehr offen." };
+        const fundort = await tx.wareSoll.findFirst({
+            where: { inventarId, lagerplatzCode: fundortCode, ...SCANNABLE_SOLL_WHERE },
+            select: { id: true },
+        });
+        if (!fundort) return { success: false, error: "Fundort gehört nicht zu diesem Inventar." };
+
+        const kommentar = `Fehlort-Fund: ${fundortCode} (SOLL: ${ware.lagerplatzCode})`;
+        const existing = await tx.abweichung.findFirst({
+            where: {
+                inventarId,
+                primarschluessel: ware.primarschluessel,
+                typ: AbweichungTyp.falsch,
+                status: "offen",
+                kommentar,
+            },
+            select: { id: true },
+        });
+        if (!existing) {
+            const abweichung = await tx.abweichung.create({
+                data: { inventarId, primarschluessel: ware.primarschluessel, typ: AbweichungTyp.falsch, kommentar },
+            });
+            await tx.auditTrail.create({
+                data: {
+                    inventarId,
+                    userId,
+                    aktion: "fehlort_fund",
+                    entitaet: "abweichung",
+                    referenzId: abweichung.id,
+                    details: JSON.stringify({
+                        primarschluessel: ware.primarschluessel,
+                        sollLagerplatzCode: ware.lagerplatzCode,
+                        fundortCode,
+                    }),
+                },
+            });
+        }
+        const result = getWrongLocationScanResult(ware.lagerplatzCode, fundortCode)!;
+        return { ...result, message: `${result.message}. Fundort als Abweichung dokumentiert.` };
+    });
 }
 
 // Eine gelistete SOLL-Ware ohne Barcode-Erfassung physisch bestaetigen.
@@ -458,9 +520,17 @@ export async function scanBarcode(
                 message: `⚠️ ${vernichtetLabel} – kein Scan nötig`,
             };
         } else {
-            // Ein Fehlort-Scan endet vor allen DB-Schreibvorgaengen.
+            // Fehlort protokollieren, ohne einen IST-Scan oder Zaehler zu erzeugen.
             const wrongLocation = getWrongLocationScanResult(sollWare.lagerplatzCode, lagerplatzCode);
-            if (wrongLocation) return wrongLocation;
+            if (wrongLocation) {
+                const result = await recordWrongLocation(inventarId, sollWare.id, lagerplatzCode, user.id);
+                if (result.success) {
+                    revalidatePath("/abweichungen");
+                    revalidatePath(`/inventar/${inventarId}/abweichungen`);
+                    revalidatePath("/");
+                }
+                return result;
+            }
 
             return await recordFoundWare(inventarId, lagerplatzCode, sollWare.id, user, false);
         }

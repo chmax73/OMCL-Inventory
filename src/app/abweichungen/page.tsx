@@ -15,6 +15,7 @@ import {
     XCircle,
     Package,
     Search,
+    RefreshCw,
 } from "lucide-react";
 import { useUser } from "@/context/UserContext";
 import {
@@ -22,10 +23,13 @@ import {
     confirmAbweichung,
     discardAbweichung,
     reopenAbweichung,
+    previewGefundeneAbweichungen,
+    reconcileGefundeneAbweichungen,
     type OpenAbweichungItem,
 } from "./actions";
 import { AbweichungStatus, AbweichungTyp, InventarTyp } from "@prisma/client";
 import { getInventarLabel } from "@/lib/inventory-types";
+import { sortAbweichungen } from "@/lib/abweichung-sort";
 
 export default function AbweichungenPage() {
     const router = useRouter();
@@ -40,6 +44,7 @@ export default function AbweichungenPage() {
     const [filterInventarTyp, setFilterInventarTyp] = useState<InventarTyp | "alle">("alle");
     const [filterTyp, setFilterTyp] = useState<AbweichungTyp | "alle">("alle");
     const [filterStatus, setFilterStatus] = useState<AbweichungStatus | "alle">("alle");
+    const [sortBy, setSortBy] = useState<"lagerplatz" | "barcode">("lagerplatz");
 
     // Modal State
     const [selectedAbweichung, setSelectedAbweichung] = useState<OpenAbweichungItem | null>(null);
@@ -48,11 +53,15 @@ export default function AbweichungenPage() {
     const [isConfirming, setIsConfirming] = useState(false);
     const [confirmError, setConfirmError] = useState<string | null>(null);
     const [actionError, setActionError] = useState<string | null>(null);
+    const [reconcileMessage, setReconcileMessage] = useState<string | null>(null);
+    const [isReconciling, setIsReconciling] = useState(false);
+    const [foundCandidates, setFoundCandidates] = useState<Awaited<ReturnType<typeof previewGefundeneAbweichungen>>>([]);
 
     const refreshAbweichungen = useCallback(async () => {
-        const result = await getOpenAbweichungen();
+        const [result, candidates] = await Promise.all([getOpenAbweichungen(), previewGefundeneAbweichungen()]);
         setInventareCount(result.inventareCount);
         setAbweichungen(result.abweichungen);
+        setFoundCandidates(candidates);
     }, []);
 
     // Daten laden
@@ -114,6 +123,27 @@ export default function AbweichungenPage() {
         }
     };
 
+    const handleReconcile = async () => {
+        if (!user || isReconciling || foundCandidates.length === 0) return;
+        setIsReconciling(true);
+        setActionError(null);
+        setReconcileMessage(null);
+        try {
+            if (!window.confirm(`${foundCandidates.length} angezeigte Abweichung(en) nach gültiger Erfassung am SOLL-Lagerplatz verwerfen?`)) return;
+            const result = await reconcileGefundeneAbweichungen(undefined, foundCandidates.map(candidate => candidate.id));
+            if (!result.success) {
+                setActionError(result.error ?? "Abgleich fehlgeschlagen.");
+                return;
+            }
+            await refreshAbweichungen();
+            setReconcileMessage(`${result.count} Abweichung(en) nach belegtem Fund verworfen.`);
+        } catch {
+            setActionError("Abgleich konnte nicht geladen werden. Bitte Verbindung prüfen.");
+        } finally {
+            setIsReconciling(false);
+        }
+    };
+
     const stats = {
         offen: abweichungen.filter((a) => a.status === AbweichungStatus.offen).length,
         bestaetigt: abweichungen.filter((a) => a.status === AbweichungStatus.bestaetigt).length,
@@ -121,7 +151,7 @@ export default function AbweichungenPage() {
     };
 
     // Gefilterte Abweichungen
-    const filteredAbweichungen = abweichungen.filter((a) => {
+    const filteredAbweichungen = sortAbweichungen(abweichungen.filter((a) => {
         if (filterInventarTyp !== "alle" && a.inventarTyp !== filterInventarTyp) return false;
         // Suchfilter
         if (searchTerm) {
@@ -144,7 +174,7 @@ export default function AbweichungenPage() {
         if (filterStatus !== "alle" && a.status !== filterStatus) return false;
 
         return true;
-    });
+    }), sortBy);
 
     // Typ-Label und Farbe
     const getTypInfo = (typ: AbweichungTyp) => {
@@ -215,6 +245,21 @@ export default function AbweichungenPage() {
             </div>
 
             {/* Filter */}
+            {foundCandidates.length > 0 && (
+                <div className="alert alert-info block">
+                    <p className="font-semibold">{foundCandidates.length} offene Abweichung(en) haben inzwischen eine gültige Erfassung am korrekten Lagerplatz.</p>
+                    <ul className="mt-2 max-h-40 overflow-y-auto text-sm">
+                        {foundCandidates.map(candidate => (
+                            <li key={candidate.id}>{candidate.primarschluessel} – Lagerplatz {candidate.sollLagerplatz}</li>
+                        ))}
+                    </ul>
+                    <button type="button" className="btn btn-outline btn-sm mt-3 gap-2" disabled={isReconciling || isConfirming} onClick={() => void handleReconcile()}>
+                        {isReconciling ? <span className="loading loading-spinner loading-xs" /> : <RefreshCw className="w-4 h-4" />}
+                        Geprüfte Abweichungen verwerfen
+                    </button>
+                </div>
+            )}
+            {reconcileMessage && <div className="alert alert-success">{reconcileMessage}</div>}
             <div className="card bg-base-200">
                 <div className="card-body p-4">
                     <div className="flex flex-wrap gap-4">
@@ -268,6 +313,15 @@ export default function AbweichungenPage() {
                             <option value="offen">Offen</option>
                             <option value="bestaetigt">Bestätigt</option>
                             <option value="verworfen">Verworfen</option>
+                        </select>
+                        <select
+                            className="select select-bordered"
+                            aria-label="Sortierung"
+                            value={sortBy}
+                            onChange={(e) => setSortBy(e.target.value as "lagerplatz" | "barcode")}
+                        >
+                            <option value="lagerplatz">Lagerplatz aufsteigend</option>
+                            <option value="barcode">Barcode aufsteigend</option>
                         </select>
                     </div>
                 </div>

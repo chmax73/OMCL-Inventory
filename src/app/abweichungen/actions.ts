@@ -9,10 +9,11 @@
 
 import { prisma } from "@/lib/prisma";
 import { combineOpenInventarAbweichungen } from "@/lib/abweichung-overview";
+import { getReconciliationReason } from "@/lib/abweichung-reconciliation";
 import { requireAuthenticatedAppUser } from "@/lib/auth/identity";
 import { canChangeAbweichungStatus, confirmAbweichungSchema, discardAbweichungSchema, reopenAbweichungSchema } from "@/lib/abweichung-validation";
 import { revalidatePath } from "next/cache";
-import { AbweichungStatus, AbweichungTyp, type InventarTyp } from "@prisma/client";
+import { AbweichungStatus, AbweichungTyp, ScanTyp, BearbStatus, type InventarTyp, type Prisma } from "@prisma/client";
 
 // Typ für eine Abweichung in der Liste
 export type AbweichungItem = {
@@ -97,6 +98,128 @@ export async function getOpenAbweichungen(): Promise<{ inventareCount: number; a
         inventareCount: inventare.length,
         abweichungen: combineOpenInventarAbweichungen(inventare, listen),
     };
+}
+
+type ReconciliationCandidate = {
+    id: string;
+    inventarId: string;
+    primarschluessel: string;
+    sollLagerplatz: string;
+    grund: string;
+};
+
+async function findReconciliationCandidates(
+    tx: Pick<Prisma.TransactionClient, "inventar" | "abweichung" | "wareSoll" | "wareIst">,
+    inventarId?: string
+): Promise<ReconciliationCandidate[]> {
+    const inventare = await tx.inventar.findMany({
+        where: { abgeschlossen: false, archiviert: false, ...(inventarId ? { id: inventarId } : {}) },
+        select: { id: true },
+    });
+    const ids = inventare.map(i => i.id);
+    if (ids.length === 0) return [];
+    const abweichungen = await tx.abweichung.findMany({
+        where: {
+            inventarId: { in: ids },
+            status: AbweichungStatus.offen,
+            typ: { in: [AbweichungTyp.fehlend, AbweichungTyp.falsch] },
+        },
+        select: { id: true, inventarId: true, primarschluessel: true, typ: true, status: true },
+    });
+    if (abweichungen.length === 0) return [];
+    const barcodes = [...new Set(abweichungen.map(a => a.primarschluessel))];
+    const [sollWaren, istWaren] = await Promise.all([
+        tx.wareSoll.findMany({
+            where: { inventarId: { in: ids }, primarschluessel: { in: barcodes }, bearbStatus: { not: BearbStatus.vernichtet } },
+            select: { inventarId: true, primarschluessel: true, lagerplatzCode: true },
+        }),
+        tx.wareIst.findMany({
+            where: { inventarId: { in: ids }, primarschluessel: { in: barcodes }, scanTyp: ScanTyp.ok },
+            select: { inventarId: true, primarschluessel: true, lagerplatzCode: true },
+        }),
+    ]);
+    const key = (inventar: string, barcode: string) => JSON.stringify([inventar, barcode]);
+    const sollMap = new Map(sollWaren.map(w => [key(w.inventarId, w.primarschluessel), w.lagerplatzCode]));
+    const istSet = new Set(istWaren.map(w => JSON.stringify([w.inventarId, w.primarschluessel, w.lagerplatzCode])));
+    return abweichungen.flatMap(a => {
+        const itemKey = key(a.inventarId, a.primarschluessel);
+        const sollCode = sollMap.get(itemKey) ?? null;
+        const grund = getReconciliationReason({
+            typ: a.typ,
+            status: a.status,
+            sollLagerplatz: sollCode,
+            validOkAtSoll: sollCode ? istSet.has(JSON.stringify([a.inventarId, a.primarschluessel, sollCode])) : false,
+        });
+        return grund && sollCode
+            ? [{ id: a.id, inventarId: a.inventarId, primarschluessel: a.primarschluessel, sollLagerplatz: sollCode, grund }]
+            : [];
+    });
+}
+
+// Nur Vorschau, ohne Status- oder Inventurdaten zu aendern.
+export async function previewGefundeneAbweichungen(
+    inventarId?: string
+): Promise<Omit<ReconciliationCandidate, "grund">[]> {
+    await requireAuthenticatedAppUser();
+    return (await findReconciliationCandidates(prisma, inventarId))
+        .map(({ id, inventarId: inventory, primarschluessel, sollLagerplatz }) =>
+            ({ id, inventarId: inventory, primarschluessel, sollLagerplatz }));
+}
+
+export async function reconcileGefundeneAbweichungen(
+    inventarId: string | undefined,
+    approvedIds: string[]
+): Promise<{ success: boolean; count?: number; error?: string }> {
+    let user;
+    try {
+        user = await requireAuthenticatedAppUser();
+    } catch {
+        return { success: false, error: "Bitte zuerst mit einem aktiven Konto anmelden." };
+    }
+    try {
+        if (!Array.isArray(approvedIds) || approvedIds.length === 0 || approvedIds.length > 1000 ||
+            approvedIds.some(id => typeof id !== "string")) {
+            return { success: false, error: "Bitte die angezeigten Abweichungen zuerst prüfen." };
+        }
+        const approvedSet = new Set(approvedIds);
+        const { count, inventare } = await prisma.$transaction(async tx => {
+            const candidates = await findReconciliationCandidates(tx, inventarId);
+            let count = 0;
+            const inventare = new Set<string>();
+            for (const candidate of candidates) {
+                if (!approvedSet.has(candidate.id)) continue;
+                const updated = await tx.abweichung.updateMany({
+                    where: {
+                        id: candidate.id,
+                        status: AbweichungStatus.offen,
+                        inventar: { is: { abgeschlossen: false, archiviert: false } },
+                    },
+                    data: { status: AbweichungStatus.verworfen, kommentar: candidate.grund, bestaetigtDurchId: null, bestaetigtAm: null },
+                });
+                if (!updated.count) continue;
+                count++;
+                inventare.add(candidate.inventarId);
+                await tx.auditTrail.create({
+                    data: {
+                        inventarId: candidate.inventarId,
+                        userId: user.id,
+                        aktion: "abweichung_automatisch_verworfen",
+                        entitaet: "abweichung",
+                        referenzId: candidate.id,
+                        details: JSON.stringify({ primarschluessel: candidate.primarschluessel, grund: candidate.grund }),
+                    },
+                });
+            }
+            return { count, inventare: [...inventare] };
+        }, { timeout: 60_000 });
+        revalidatePath("/abweichungen");
+        revalidatePath("/");
+        for (const id of inventare) revalidatePath(`/inventar/${id}/abweichungen`);
+        return { success: true, count };
+    } catch (error) {
+        console.error("Abweichungsabgleich fehlgeschlagen:", error instanceof Error ? error.name : "unbekannt");
+        return { success: false, error: "Abgleich konnte nicht durchgeführt werden." };
+    }
 }
 
 async function changeAbweichungStatus(
