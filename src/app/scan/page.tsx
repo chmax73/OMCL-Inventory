@@ -34,6 +34,7 @@ import {
     getSollWarenForLagerplatz,
     scanBarcode,
     confirmSollWareManually,
+    confirmRelocatedWare,
     confirmLagerplatz,
     isLagerplatzUeberprueft,
     reopenLagerplatz,
@@ -86,6 +87,7 @@ export default function ScanPage() {
     const [manualConfirmId, setManualConfirmId] = useState<string | null>(null);
     const [barcode, setBarcode] = useState("");
     const [lastScanResult, setLastScanResult] = useState<ScanResult | null>(null);
+    const pendingMove = lastScanResult?.moveConfirmation;
     const [searchTerm, setSearchTerm] = useState("");
     const [hideVerified, setHideVerified] = useState(false);
     const [isUeberprueft, setIsUeberprueft] = useState(false);
@@ -149,14 +151,15 @@ export default function ScanPage() {
 
     // Erst nach dem Rendern des wieder beschreibbaren Feldes fokussieren.
     useEffect(() => {
-        if (selectedLagerplatz && !isScanning && !isUeberprueft) {
+        if (selectedLagerplatz && !isScanning && !isUeberprueft && !pendingMove) {
             barcodeInputRef.current?.focus();
         }
-    }, [selectedLagerplatz, isScanning, isUeberprueft]);
+    }, [selectedLagerplatz, isScanning, isUeberprueft, pendingMove]);
 
     // Barcode scannen
     const handleScan = async () => {
-        if (!barcode.trim() || !inventar || !selectedLagerplatz || !user || scanInFlightRef.current || isReturningToOverview) return;
+        if (!barcode.trim() || !inventar || !selectedLagerplatz || !user || pendingMove ||
+            scanInFlightRef.current || isReturningToOverview) return;
         let scannedBarcode = barcode.trim();
         const suggestion = getUppercaseBarcodeSuggestion(scannedBarcode, inventar.typ);
         if (suggestion) {
@@ -201,6 +204,51 @@ export default function ScanPage() {
             playErrorBeep();
         } finally {
             setBarcode("");
+            scanInFlightRef.current = false;
+            setIsScanning(false);
+        }
+    };
+
+    const handleConfirmMove = async () => {
+        if (!pendingMove || !inventar || !selectedLagerplatz || !user ||
+            pendingMove.inventarId !== inventar.id || pendingMove.fundortCode !== selectedLagerplatz ||
+            scanInFlightRef.current || isReturningToOverview) return;
+        if (!window.confirm(
+            `${pendingMove.primarschluessel} wurde wirklich von ${pendingMove.fundortCode} an den SOLL-Lagerplatz ${pendingMove.sollLagerplatzCode} verschoben? ` +
+            "Erst mit «OK» wird die Ware dort als IST erfasst, auch wenn der SOLL-Lagerplatz abgeschlossen ist. " +
+            "Bereits offene Abweichungen zu dieser Ware werden als verworfen markiert und bleiben im Verlauf nachvollziehbar."
+        )) return;
+
+        scanInFlightRef.current = true;
+        setIsScanning(true);
+        try {
+            const result = await confirmRelocatedWare(
+                pendingMove.inventarId, pendingMove.sollWareId, pendingMove.fundortCode, pendingMove.token
+            );
+            setLastScanResult(result.success ? result : { ...result, moveConfirmation: pendingMove });
+            if (!result.success) {
+                playErrorBeep();
+                return;
+            }
+            const requestVersion = ++refreshVersionRef.current;
+            void Promise.all([
+                getSollWarenForLagerplatz(inventar.id, selectedLagerplatz),
+                getLagerplaetze(inventar.id),
+            ]).then(([waren, plaetze]) => {
+                if (requestVersion !== refreshVersionRef.current) return;
+                setSollWaren(waren);
+                setLagerplaetze(plaetze);
+            }).catch((error: unknown) => {
+                console.error("Scan-Ansicht konnte nicht aktualisiert werden:", error instanceof Error ? error.name : "unbekannt");
+            });
+        } catch {
+            setLastScanResult({
+                success: false,
+                error: "Verschiebung konnte nicht gespeichert werden. Bitte Verbindung prüfen.",
+                moveConfirmation: pendingMove,
+            });
+            playErrorBeep();
+        } finally {
             scanInFlightRef.current = false;
             setIsScanning(false);
         }
@@ -273,6 +321,7 @@ export default function ScanPage() {
             setInventar(aktuellesInventar);
             setLagerplaetze(plaetze);
             setSelectedLagerplatz(null);
+            setLastScanResult(null);
             setIsUeberprueft(false);
             setFehlendeWarenCount(null);
         } catch (error) {
@@ -588,11 +637,11 @@ export default function ScanPage() {
                             value={barcode}
                             onChange={(e) => setBarcode(e.target.value)}
                             onKeyDown={handleKeyDown}
-                            readOnly={isScanning || isReturningToOverview}
+                            readOnly={isScanning || isReturningToOverview || !!pendingMove}
                         />
                         <button
                             onClick={handleScan}
-                            disabled={!barcode.trim() || isScanning || isReturningToOverview}
+                            disabled={!barcode.trim() || isScanning || isReturningToOverview || !!pendingMove}
                             className="btn btn-primary btn-lg"
                         >
                             {isScanning ? (
@@ -622,7 +671,35 @@ export default function ScanPage() {
                             ) : (
                                 <XCircle className="w-5 h-5" />
                             )}
-                            <span>{lastScanResult.message || lastScanResult.error}</span>
+                            <div>
+                                <span>{lastScanResult.message || lastScanResult.error}</span>
+                                {pendingMove && (
+                                    <div className="mt-2 space-y-2">
+                                        <p className="text-sm">
+                                            Bitte die Ware zuerst physisch an Lagerplatz {pendingMove.sollLagerplatzCode} verschieben.
+                                            Ohne Bestätigung wird kein IST-Scan erfasst.
+                                        </p>
+                                        <div className="flex flex-wrap gap-2">
+                                            <button
+                                                type="button"
+                                                className="btn btn-success btn-sm"
+                                                disabled={isScanning}
+                                                onClick={() => void handleConfirmMove()}
+                                            >
+                                                Verschoben und bestätigen
+                                            </button>
+                                            <button
+                                                type="button"
+                                                className="btn btn-ghost btn-sm"
+                                                disabled={isScanning}
+                                                onClick={() => setLastScanResult(null)}
+                                            >
+                                                Noch nicht verschoben
+                                            </button>
+                                        </div>
+                                    </div>
+                                )}
+                            </div>
                         </div>
                     )}
                 </div>

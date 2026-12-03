@@ -13,9 +13,11 @@ import { isValidBarcode } from "@/lib/barcode-validation";
 import { isSubstanceInventory } from "@/lib/inventory-types";
 import { OK_SCAN_WHERE, SCANNABLE_SOLL_WHERE } from "@/lib/inventory-progress";
 import { getFoundWareError } from "@/lib/manual-confirmation";
+import { getIdleSigningSecret } from "@/lib/auth/idle-session";
+import { getRelocatedWareError, signRelocationOffer, verifyRelocationOffer } from "@/lib/relocated-ware";
 import { getWrongInventoryScanResult, getWrongLocationScanResult, NON_WRONG_SCAN_WHERE } from "@/lib/scan-location";
 import { revalidatePath } from "next/cache";
-import { ScanTyp, BearbStatus, InventarTyp, AbweichungTyp } from "@prisma/client";
+import { ScanTyp, BearbStatus, InventarTyp, AbweichungTyp, AbweichungStatus } from "@prisma/client";
 
 // Typ für das aktive Inventar
 export type ActiveInventar = {
@@ -54,6 +56,14 @@ export type ScanResult = {
     scanTyp?: ScanTyp;
     message?: string;
     error?: string;
+    moveConfirmation?: {
+        inventarId: string;
+        sollWareId: string;
+        fundortCode: string;
+        sollLagerplatzCode: string;
+        primarschluessel: string;
+        token: string;
+    };
 };
 
 // Bei parallelen Inventaren muss die Person den Typ bewusst auswaehlen.
@@ -316,69 +326,122 @@ async function recordFoundWare(
     return result;
 }
 
-// Fehlort nur als Abweichung dokumentieren, niemals als gueltigen IST-Scan.
-async function recordWrongLocation(
+// Nur ein ausdruecklich bestaetigtes Verschieben erfasst einen gueltigen IST-Scan.
+export async function confirmRelocatedWare(
     inventarId: string,
     sollWareId: string,
     fundortCode: string,
-    userId: string
+    token: string
 ): Promise<ScanResult> {
-    return prisma.$transaction(async (tx) => {
-        const locked = await tx.$queryRaw<{ id: string }[]>`
-            SELECT id FROM ware_soll WHERE id = ${sollWareId} FOR UPDATE
-        `;
-        const ware = locked.length && await tx.wareSoll.findUnique({
-            where: { id: sollWareId },
-            select: { inventarId: true, primarschluessel: true, lagerplatzCode: true, bearbStatus: true },
-        });
-        if (!ware || ware.inventarId !== inventarId || ware.bearbStatus === BearbStatus.vernichtet ||
-            ware.lagerplatzCode === fundortCode) {
-            return { success: false, error: "Fehlort-Fund konnte nicht geprüft werden." };
-        }
-        const inventar = await tx.inventar.findFirst({
-            where: { id: inventarId, abgeschlossen: false, archiviert: false },
-            select: { id: true },
-        });
-        if (!inventar) return { success: false, error: "Inventar ist nicht mehr offen." };
-        const fundort = await tx.wareSoll.findFirst({
-            where: { inventarId, lagerplatzCode: fundortCode, ...SCANNABLE_SOLL_WHERE },
-            select: { id: true },
-        });
-        if (!fundort) return { success: false, error: "Fundort gehört nicht zu diesem Inventar." };
+    let user;
+    try {
+        user = await requireAuthenticatedAppUser();
+    } catch {
+        return { success: false, error: "Bitte zuerst mit einem aktiven Konto anmelden." };
+    }
 
-        const kommentar = `Fehlort-Fund: ${fundortCode} (SOLL: ${ware.lagerplatzCode})`;
-        const existing = await tx.abweichung.findFirst({
-            where: {
+    try {
+        if (!verifyRelocationOffer(token, {
+            userId: user.id, inventarId, sollWareId, fundortCode,
+        }, Date.now(), getIdleSigningSecret())) {
+            return { success: false, error: "Bitte den Barcode am Fundort erneut scannen und die Verschiebung bestätigen." };
+        }
+        const result = await prisma.$transaction(async (tx) => {
+            const locked = await tx.$queryRaw<{ id: string }[]>`
+                SELECT id FROM ware_soll WHERE id = ${sollWareId} FOR UPDATE
+            `;
+            const ware = locked.length > 0
+                ? await tx.wareSoll.findUnique({
+                    where: { id: sollWareId },
+                    select: { inventarId: true, primarschluessel: true, lagerplatzCode: true, bearbStatus: true },
+                })
+                : null;
+            const [inventar, fundort, existing] = await Promise.all([
+                tx.inventar.findFirst({
+                    where: { id: inventarId, abgeschlossen: false, archiviert: false },
+                    select: { id: true },
+                }),
+                tx.wareSoll.findFirst({
+                    where: { inventarId, lagerplatzCode: fundortCode, ...SCANNABLE_SOLL_WHERE },
+                    select: { id: true },
+                }),
+                ware ? tx.wareIst.findFirst({
+                    where: { inventarId, primarschluessel: ware.primarschluessel, ...NON_WRONG_SCAN_WHERE },
+                    select: { id: true },
+                }) : Promise.resolve(null),
+            ]);
+            const error = getRelocatedWareError({
+                inventoryOpen: !!inventar,
+                ware,
                 inventarId,
-                primarschluessel: ware.primarschluessel,
-                typ: AbweichungTyp.falsch,
-                status: "offen",
-                kommentar,
-            },
-            select: { id: true },
-        });
-        if (!existing) {
-            const abweichung = await tx.abweichung.create({
-                data: { inventarId, primarschluessel: ware.primarschluessel, typ: AbweichungTyp.falsch, kommentar },
+                fundortCode,
+                fundortExists: !!fundort,
+                alreadyRecorded: !!existing,
+            });
+            if (error || !ware) return { success: false, error: error ?? "Ware nicht gefunden." };
+
+            const scan = await tx.wareIst.create({
+                data: {
+                    inventarId,
+                    primarschluessel: ware.primarschluessel,
+                    lagerplatzCode: ware.lagerplatzCode,
+                    userId: user.id,
+                    scanTyp: ScanTyp.ok,
+                },
             });
             await tx.auditTrail.create({
                 data: {
                     inventarId,
-                    userId,
-                    aktion: "fehlort_fund",
-                    entitaet: "abweichung",
-                    referenzId: abweichung.id,
+                    userId: user.id,
+                    aktion: "ware_nach_fehlort_verschoben",
+                    entitaet: "ware_ist",
+                    referenzId: scan.id,
                     details: JSON.stringify({
+                        sollWareId,
                         primarschluessel: ware.primarschluessel,
-                        sollLagerplatzCode: ware.lagerplatzCode,
                         fundortCode,
+                        sollLagerplatzCode: ware.lagerplatzCode,
                     }),
                 },
             });
+            const offeneAbweichungen = await tx.abweichung.findMany({
+                where: {
+                    inventarId,
+                    primarschluessel: ware.primarschluessel,
+                    status: AbweichungStatus.offen,
+                    typ: { in: [AbweichungTyp.fehlend, AbweichungTyp.falsch] },
+                },
+                select: { id: true },
+            });
+            for (const abweichung of offeneAbweichungen) {
+                const grund = `Nach Verschiebung von ${fundortCode} nach ${ware.lagerplatzCode} erfasst.`;
+                await tx.abweichung.update({
+                    where: { id: abweichung.id },
+                    data: { status: AbweichungStatus.verworfen, kommentar: grund },
+                });
+                await tx.auditTrail.create({
+                    data: {
+                        inventarId,
+                        userId: user.id,
+                        aktion: "abweichung_verworfen_nach_verschiebung",
+                        entitaet: "abweichung",
+                        referenzId: abweichung.id,
+                        details: JSON.stringify({ primarschluessel: ware.primarschluessel, grund }),
+                    },
+                });
+            }
+            return { success: true, scanTyp: ScanTyp.ok, message: `Ware am SOLL-Lagerplatz ${ware.lagerplatzCode} erfasst.` };
+        }, { timeout: 10_000 });
+        if (result.success) {
+            revalidatePath("/");
+            revalidatePath("/abweichungen");
+            revalidatePath(`/inventar/${inventarId}/abweichungen`);
         }
-        const result = getWrongLocationScanResult(ware.lagerplatzCode, fundortCode)!;
-        return { ...result, message: `${result.message}. Fundort als Abweichung dokumentiert.` };
-    });
+        return result;
+    } catch (error) {
+        console.error("Verschiebung konnte nicht erfasst werden:", error instanceof Error ? error.name : "unbekannt");
+        return { success: false, error: "Verschiebung konnte nicht erfasst werden. Bitte nochmals versuchen." };
+    }
 }
 
 // Eine gelistete SOLL-Ware ohne Barcode-Erfassung physisch bestaetigen.
@@ -520,17 +583,24 @@ export async function scanBarcode(
                 message: `⚠️ ${vernichtetLabel} – kein Scan nötig`,
             };
         } else {
-            // Fehlort protokollieren, ohne einen IST-Scan oder Zaehler zu erzeugen.
+            // Erst nach physischer Verschiebung und ausdruecklicher Bestaetigung zaehlen.
             const wrongLocation = getWrongLocationScanResult(sollWare.lagerplatzCode, lagerplatzCode);
-            if (wrongLocation) {
-                const result = await recordWrongLocation(inventarId, sollWare.id, lagerplatzCode, user.id);
-                if (result.success) {
-                    revalidatePath("/abweichungen");
-                    revalidatePath(`/inventar/${inventarId}/abweichungen`);
-                    revalidatePath("/");
-                }
-                return result;
-            }
+            if (wrongLocation) return {
+                ...wrongLocation,
+                moveConfirmation: {
+                    inventarId,
+                    sollWareId: sollWare.id,
+                    fundortCode: lagerplatzCode,
+                    sollLagerplatzCode: sollWare.lagerplatzCode,
+                    primarschluessel: sollWare.primarschluessel,
+                    token: signRelocationOffer({
+                        userId: user.id,
+                        inventarId,
+                        sollWareId: sollWare.id,
+                        fundortCode: lagerplatzCode,
+                    }, Date.now(), getIdleSigningSecret()),
+                },
+            };
 
             return await recordFoundWare(inventarId, lagerplatzCode, sollWare.id, user, false);
         }
