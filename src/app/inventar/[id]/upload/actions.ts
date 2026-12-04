@@ -11,6 +11,7 @@ import { prisma } from "@/lib/prisma";
 import { requireAdminUser } from "@/lib/auth/identity";
 import { canImportIntoInventory } from "@/lib/import-permission";
 import { chemicalLocationSkipReason } from "@/lib/chemical-import";
+import { isExcludedInventoryLocation } from "@/lib/inventory-import-locations";
 import { getInventarLabel, isSubstanceInventory } from "@/lib/inventory-types";
 import { revalidatePath } from "next/cache";
 // xlsx wird dynamisch importiert um SSR-Fehler zu vermeiden (location is not defined)
@@ -36,6 +37,7 @@ export type UploadResult = {
     skippedBestellt?: number;
     skippedNoLocation?: number;
     skippedRack?: number;
+    skippedExcludedLocations?: number;
     vernichtet?: number;
     errors?: string[];
     error?: string;
@@ -170,6 +172,7 @@ export async function uploadExcel(
         let skippedNoPK = 0;
         let skippedNoLP = 0;
         let skippedRack = 0;
+        let skippedExcludedLocations = 0;
         let skippedLotStatus = 0;
 
         for (let i = 0; i < rawData.length; i++) {
@@ -232,6 +235,11 @@ export async function uploadExcel(
                 }
 
                 const isEliminiert = lotStatus === BearbStatus.vernichtet;
+
+                if (isExcludedInventoryLocation(lagerplatzCode)) {
+                    skippedExcludedLocations++;
+                    continue;
+                }
 
                 if (istChemikalien) {
                     const reason = chemicalLocationSkipReason(lagerplatzCode, isEliminiert);
@@ -325,6 +333,11 @@ export async function uploadExcel(
 
                 const isVernichtet = bearbStatus === BearbStatus.vernichtet;
 
+                if (isExcludedInventoryLocation(lagerplatzCode)) {
+                    skippedExcludedLocations++;
+                    continue;
+                }
+
                 if (!lagerplatzCode && !isVernichtet) {
                     skippedNoLP++;
                     if (skippedNoLP <= 3) errors.push(`Zeile ${lineNum}: Lagerplatz fehlt`);
@@ -345,7 +358,7 @@ export async function uploadExcel(
         }
 
         // Debug-Info zusammenstellen
-        const debugInfo = `Typ: ${getInventarLabel(inventar.typ)} | Spalten: ${firstRowKeys.join(", ")} | Total: ${rawData.length} | Bestellt: ${skippedBestellt} | Lot-Skip: ${skippedLotStatus} | Ohne PK: ${skippedNoPK} | Ohne LP: ${skippedNoLP} | Fach/Rack: ${skippedRack} | Gültig: ${rows.length}`;
+        const debugInfo = `Typ: ${getInventarLabel(inventar.typ)} | Spalten: ${firstRowKeys.join(", ")} | Total: ${rawData.length} | Bestellt: ${skippedBestellt} | Lot-Skip: ${skippedLotStatus} | Ohne PK: ${skippedNoPK} | Ohne LP: ${skippedNoLP} | Fach/Rack: ${skippedRack} | Ausgenommene Raeume: ${skippedExcludedLocations} | Gültig: ${rows.length}`;
         console.log("[UPLOAD DEBUG]", debugInfo);
 
         if (rows.length === 0) {
@@ -398,6 +411,7 @@ export async function uploadExcel(
             skippedBestellt: skippedBestellt > 0 ? skippedBestellt : undefined,
             skippedNoLocation: skippedNoLP > 0 ? skippedNoLP : undefined,
             skippedRack: skippedRack > 0 ? skippedRack : undefined,
+            skippedExcludedLocations: skippedExcludedLocations > 0 ? skippedExcludedLocations : undefined,
             vernichtet: vernichtetCount > 0 ? vernichtetCount : undefined,
             errors: errors.length > 0 ? errors : undefined,
             debug: debugInfo,

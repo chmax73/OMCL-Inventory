@@ -270,6 +270,7 @@ export default function UploadPage() {
                                             {result.vernichtet && `, ${result.vernichtet} ${inventarInfo.typ === InventarTyp.MUSTER ? "vernichtet" : "eliminiert"}`}
                                             {result.skippedNoLocation && `, ${result.skippedNoLocation} ohne Standort übersprungen`}
                                             {result.skippedRack && `, ${result.skippedRack} Fach/Rack übersprungen`}
+                                            {result.skippedExcludedLocations && `, ${result.skippedExcludedLocations} Labor-/Entsorgungsraum übersprungen`}
                                             {result.skipped && result.skipped > 0 && !result.skippedNoLocation && !result.skippedRack && `, ${result.skipped} Fehler`}
                                         </p>
                                     </>
