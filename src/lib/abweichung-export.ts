@@ -20,13 +20,13 @@ export function getAbweichungenExportRows(items: ExportItem[], includeInventar: 
     const headers = [
         ...(includeInventar ? ["Inventar"] : []),
         "Status", "Typ", "Barcode", "Bezeichnung", "Lagerplatz",
-        "Kommentar", "Bestätigt durch", "Bestätigt am",
+        "Kommentar", "Erledigt durch", "Erledigt am",
     ];
     return [
         headers,
         ...items.map((item) => [
             ...(includeInventar ? [item.inventarTyp ? getInventarLabel(item.inventarTyp) : ""] : []),
-            { offen: "Offen", bestaetigt: "Bestätigt", verworfen: "Verworfen" }[item.status],
+            { offen: "Offen", bestaetigt: "Erledigt", verworfen: "Verworfen" }[item.status],
             { fehlend: "Fehlend", falsch: "Falscher Ort", neu: "Neu gefunden" }[item.typ],
             excelText(item.primarschluessel),
             excelText(item.bezeichnung),

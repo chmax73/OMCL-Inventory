@@ -38,6 +38,7 @@ function getAktionLabel(aktion: string): string {
         case "ware_manuell_bestaetigt": return "Ware manuell bestätigt";
         case "abweichung_erstellt": return "Abweichung erfasst";
         case "abweichung_bestaetigt": return "Abweichung bestätigt";
+        case "abweichung_erledigt": return "Abweichung erledigt";
         case "lagerplatz_ueberprueft": return "Lagerplatz überprüft";
         case "lagerplatz_wiedereroeffnet": return "Lagerplatz wiedereröffnet";
         default: return aktion;
@@ -100,6 +101,7 @@ export default function AuditPage() {
                 return CheckCircle;
             case "abweichung_erstellt":
             case "abweichung_bestaetigt":
+            case "abweichung_erledigt":
                 return AlertTriangle;
             case "lagerplatz_ueberprueft":
             case "lagerplatz_wiedereroeffnet":
@@ -119,6 +121,7 @@ export default function AuditPage() {
             case "abweichung_erstellt":
                 return "text-error";
             case "abweichung_bestaetigt":
+            case "abweichung_erledigt":
                 return "text-warning";
             case "lagerplatz_ueberprueft":
             case "ware_manuell_bestaetigt":

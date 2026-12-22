@@ -2,7 +2,7 @@
  * Abweichungen Actions
  * --------------------
  * Server Actions für die Abweichungen-Seite.
- * Lädt alle Abweichungen und ermöglicht Bestätigung/Kommentierung.
+ * Lädt Abweichungen und dokumentiert deren Erledigung mit optionalem Kommentar.
  */
 
 "use server";
@@ -11,7 +11,7 @@ import { prisma } from "@/lib/prisma";
 import { combineOpenInventarAbweichungen } from "@/lib/abweichung-overview";
 import { getReconciliationReason } from "@/lib/abweichung-reconciliation";
 import { requireAuthenticatedAppUser } from "@/lib/auth/identity";
-import { canChangeAbweichungStatus, confirmAbweichungSchema, discardAbweichungSchema, reopenAbweichungSchema } from "@/lib/abweichung-validation";
+import { canChangeAbweichungStatus, completeAbweichungSchema, reopenAbweichungSchema } from "@/lib/abweichung-validation";
 import { revalidatePath } from "next/cache";
 import { AbweichungStatus, AbweichungTyp, ScanTyp, BearbStatus, type InventarTyp, type Prisma } from "@prisma/client";
 
@@ -262,11 +262,7 @@ async function changeAbweichungStatus(
             await tx.auditTrail.create({
                 data: {
                     userId: user.id,
-                    aktion: status === AbweichungStatus.offen
-                        ? "abweichung_wiedereroeffnet"
-                        : status === AbweichungStatus.verworfen
-                            ? "abweichung_verworfen"
-                            : "abweichung_bestaetigt",
+                    aktion: status === AbweichungStatus.offen ? "abweichung_wiedereroeffnet" : "abweichung_erledigt",
                     entitaet: "abweichung",
                     referenzId: abweichungId,
                     inventarId: abweichung.inventarId,
@@ -294,16 +290,10 @@ async function changeAbweichungStatus(
     }
 }
 
-export async function confirmAbweichung(abweichungId: string, kommentar: string | null) {
-    const parsed = confirmAbweichungSchema.safeParse({ abweichungId, kommentar });
+export async function completeAbweichung(abweichungId: string, kommentar: string) {
+    const parsed = completeAbweichungSchema.safeParse({ abweichungId, kommentar });
     if (!parsed.success) return { success: false, error: parsed.error.issues[0]?.message };
-    return changeAbweichungStatus(parsed.data.abweichungId, AbweichungStatus.bestaetigt, parsed.data.kommentar);
-}
-
-export async function discardAbweichung(abweichungId: string, kommentar: string) {
-    const parsed = discardAbweichungSchema.safeParse({ abweichungId, kommentar });
-    if (!parsed.success) return { success: false, error: parsed.error.issues[0]?.message };
-    return changeAbweichungStatus(parsed.data.abweichungId, AbweichungStatus.verworfen, parsed.data.kommentar);
+    return changeAbweichungStatus(parsed.data.abweichungId, AbweichungStatus.bestaetigt, parsed.data.kommentar || null);
 }
 
 export async function reopenAbweichung(abweichungId: string) {

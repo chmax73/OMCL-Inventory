@@ -2,7 +2,7 @@
  * Abweichungen-Seite
  * ------------------
  * Zeigt alle Abweichungen zwischen SOLL und IST an.
- * Ermöglicht das Bestätigen und Kommentieren von Abweichungen.
+ * Offene Abweichungen koennen mit optionalem Kommentar erledigt werden.
  */
 
 "use client";
@@ -21,8 +21,6 @@ import {
 import { useUser } from "@/context/UserContext";
 import {
     getOpenAbweichungen,
-    confirmAbweichung,
-    discardAbweichung,
     reopenAbweichung,
     previewGefundeneAbweichungen,
     reconcileGefundeneAbweichungen,
@@ -33,6 +31,7 @@ import { getInventarLabel } from "@/lib/inventory-types";
 import { sortAbweichungen } from "@/lib/abweichung-sort";
 import { downloadAbweichungenExcel } from "@/lib/abweichung-export";
 import AbweichungMobileCard from "@/components/AbweichungMobileCard";
+import AbweichungErledigenDialog from "@/components/AbweichungErledigenDialog";
 
 export default function AbweichungenPage() {
     const router = useRouter();
@@ -50,12 +49,8 @@ export default function AbweichungenPage() {
     const [sortBy, setSortBy] = useState<"lagerplatz" | "barcode">("lagerplatz");
     const [isExporting, setIsExporting] = useState(false);
 
-    // Modal State
     const [selectedAbweichung, setSelectedAbweichung] = useState<OpenAbweichungItem | null>(null);
-    const [selectedAction, setSelectedAction] = useState<"bestaetigt" | "verworfen">("bestaetigt");
-    const [kommentar, setKommentar] = useState("");
     const [isConfirming, setIsConfirming] = useState(false);
-    const [confirmError, setConfirmError] = useState<string | null>(null);
     const [actionError, setActionError] = useState<string | null>(null);
     const [reconcileMessage, setReconcileMessage] = useState<string | null>(null);
     const [isReconciling, setIsReconciling] = useState(false);
@@ -83,30 +78,6 @@ export default function AbweichungenPage() {
         }
         loadData();
     }, [userId, refreshAbweichungen]);
-
-    // Entscheidung speichern und die Liste erneut laden
-    const handleDecision = async () => {
-        if (!selectedAbweichung || !user) return;
-
-        setIsConfirming(true);
-        setConfirmError(null);
-        try {
-            const result = selectedAction === "verworfen"
-                ? await discardAbweichung(selectedAbweichung.id, kommentar)
-                : await confirmAbweichung(selectedAbweichung.id, kommentar || null);
-            if (!result.success) {
-                setConfirmError(result.error ?? "Entscheidung konnte nicht gespeichert werden.");
-                return;
-            }
-            await refreshAbweichungen();
-            setSelectedAbweichung(null);
-            setKommentar("");
-        } catch {
-            setConfirmError("Verbindung fehlgeschlagen. Bitte spaeter nochmals versuchen.");
-        } finally {
-            setIsConfirming(false);
-        }
-    };
 
     const handleReopen = async (abweichung: OpenAbweichungItem) => {
         if (!user || isConfirming) return;
@@ -253,7 +224,7 @@ export default function AbweichungenPage() {
                         {stats.offen} offen
                     </span>
                     <span className="badge badge-lg badge-success gap-1">
-                        {stats.bestaetigt} bestätigt
+                        {stats.bestaetigt} erledigt
                     </span>
                     <span className="badge badge-lg badge-ghost gap-1">
                         {stats.verworfen} verworfen
@@ -337,7 +308,7 @@ export default function AbweichungenPage() {
                         >
                             <option value="alle">Alle Status</option>
                             <option value="offen">Offen</option>
-                            <option value="bestaetigt">Bestätigt</option>
+                            <option value="bestaetigt">Erledigt</option>
                             <option value="verworfen">Verworfen</option>
                         </select>
                         <select
@@ -371,18 +342,7 @@ export default function AbweichungenPage() {
                                     key={a.id}
                                     item={a}
                                     disabled={isConfirming}
-                                    onConfirm={() => {
-                                        setSelectedAbweichung(a);
-                                        setSelectedAction("bestaetigt");
-                                        setKommentar("");
-                                        setConfirmError(null);
-                                    }}
-                                    onDiscard={() => {
-                                        setSelectedAbweichung(a);
-                                        setSelectedAction("verworfen");
-                                        setKommentar("");
-                                        setConfirmError(null);
-                                    }}
+                                    onComplete={() => setSelectedAbweichung(a)}
                                     onReopen={() => void handleReopen(a)}
                                 />
                             ))}
@@ -416,7 +376,7 @@ export default function AbweichungenPage() {
                                                     {a.status === "bestaetigt" ? (
                                                         <span className="badge badge-success gap-1">
                                                             <CheckCircle className="w-3 h-3" />
-                                                            Bestätigt
+                                                            Erledigt
                                                         </span>
                                                     ) : a.status === "verworfen" ? (
                                                         <span className="badge badge-ghost gap-1">
@@ -450,24 +410,10 @@ export default function AbweichungenPage() {
                                                     {user && (
                                                         <div className="flex gap-2">
                                                             {a.status === "offen" ? (
-                                                                <>
-                                                                    <button onClick={() => {
-                                                                        setSelectedAbweichung(a);
-                                                                        setSelectedAction("bestaetigt");
-                                                                        setKommentar("");
-                                                                        setConfirmError(null);
-                                                                    }} className="btn btn-sm btn-primary" disabled={isConfirming}>
-                                                                        Bestätigen
-                                                                    </button>
-                                                                    <button onClick={() => {
-                                                                        setSelectedAbweichung(a);
-                                                                        setSelectedAction("verworfen");
-                                                                        setKommentar("");
-                                                                        setConfirmError(null);
-                                                                    }} className="btn btn-sm btn-ghost" disabled={isConfirming}>
-                                                                        Verwerfen
-                                                                    </button>
-                                                                </>
+                                                                <button onClick={() => setSelectedAbweichung(a)}
+                                                                    className="btn btn-sm btn-success" disabled={isConfirming}>
+                                                                    Erledigt
+                                                                </button>
                                                             ) : (
                                                                 <button onClick={() => handleReopen(a)} className="btn btn-sm btn-outline" disabled={isConfirming}>
                                                                     Wieder eröffnen
@@ -487,68 +433,9 @@ export default function AbweichungenPage() {
                 </div>
             </div>
 
-            {/* Bestätigungs-Modal */}
             {selectedAbweichung && user && (
-                <dialog className="modal modal-open">
-                    <div className="modal-box">
-                        <h3 className="font-bold text-lg mb-4">Abweichung {selectedAction === "verworfen" ? "verwerfen" : "bestätigen"}</h3>
-
-                        <div className="space-y-4">
-                            <div className="bg-base-200 p-4 rounded-lg">
-                                <p className="text-sm text-base-content/70">Barcode</p>
-                                <p className="font-mono font-bold">
-                                    {selectedAbweichung.primarschluessel}
-                                </p>
-                            </div>
-
-                            <div className="form-control">
-                                <label className="label">
-                                    <span className="label-text">{selectedAction === "verworfen" ? "Grund (erforderlich)" : "Kommentar (optional)"}</span>
-                                </label>
-                                <textarea
-                                    className="textarea textarea-bordered"
-                                    placeholder="z.B. 'Ware wurde entsorgt' oder 'Bereits korrigiert'"
-                                    value={kommentar}
-                                    onChange={(e) => setKommentar(e.target.value)}
-                                    maxLength={1000}
-                                    rows={3}
-                                />
-                                {confirmError && <p className="text-sm text-error">{confirmError}</p>}
-                            </div>
-                        </div>
-
-                        <div className="modal-action">
-                            <button
-                                onClick={() => setSelectedAbweichung(null)}
-                                className="btn"
-                                disabled={isConfirming}
-                            >
-                                Abbrechen
-                            </button>
-                            <button
-                                onClick={handleDecision}
-                                className={`btn gap-2 ${selectedAction === "verworfen" ? "btn-warning" : "btn-success"}`}
-                                disabled={isConfirming}
-                            >
-                                {isConfirming ? (
-                                    <>
-                                        <span className="loading loading-spinner loading-sm"></span>
-                                        Wird gespeichert...
-                                    </>
-                                ) : (
-                                    <>
-                                        {selectedAction === "verworfen" ? <XCircle className="w-5 h-5" /> : <CheckCircle className="w-5 h-5" />}
-                                        {selectedAction === "verworfen" ? "Verwerfen" : "Bestätigen"}
-                                    </>
-                                )}
-                            </button>
-                        </div>
-                    </div>
-                    <div
-                        className="modal-backdrop"
-                        onClick={() => setSelectedAbweichung(null)}
-                    ></div>
-                </dialog>
+                <AbweichungErledigenDialog key={selectedAbweichung.id} item={selectedAbweichung}
+                    onClose={() => setSelectedAbweichung(null)} onSaved={refreshAbweichungen} />
             )}
         </div>
     );

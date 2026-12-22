@@ -28,6 +28,26 @@ test("Excel-Zeilen enthalten Inventar, Status, Barcode und geschuetzte Freitexte
     assert.equal(rows[1][5], "0346");
     assert.equal(rows[1][6], "'+FORMEL");
     assert.equal(getAbweichungenExportRows([], false)[0][0], "Status");
+    assert.equal(rows[0][7], "Erledigt durch");
+});
+
+test("Erledigte Eintraege und historische Verwerfungen bleiben unterscheidbar", () => {
+    const basis = {
+        id: "3",
+        primarschluessel: "M-000003",
+        typ: AbweichungTyp.neu,
+        lagerplatzCode: "0346",
+        bezeichnung: null,
+        kommentar: null,
+        bestaetigtAm: null,
+        bestaetigtDurch: null,
+    };
+    const rows = getAbweichungenExportRows([
+        { ...basis, status: AbweichungStatus.bestaetigt },
+        { ...basis, id: "4", status: AbweichungStatus.verworfen },
+    ], false);
+    assert.equal(rows[1][0], "Erledigt");
+    assert.equal(rows[2][0], "Verworfen");
 });
 
 test("XLSX behält Lagerplatz mit führender Null als Text", async () => {

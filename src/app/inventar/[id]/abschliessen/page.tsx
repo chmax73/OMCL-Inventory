@@ -167,7 +167,7 @@ export default function AbschliessenPage() {
                             value={status.stats.abweichungenTotal - status.stats.abweichungenOffen}
                             max={status.stats.abweichungenTotal || 1}
                         ></progress>
-                        <p className="text-sm text-base-content/50">bestätigt</p>
+                        <p className="text-sm text-base-content/50">bearbeitet</p>
                     </div>
                 </div>
 

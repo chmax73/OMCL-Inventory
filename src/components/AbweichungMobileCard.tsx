@@ -1,6 +1,6 @@
 /**
  * Zeigt eine Abweichung auf schmalen Bildschirmen ohne breite Tabelle.
- * Dieselben Entscheidungen wie in der Desktop-Liste bleiben erreichbar.
+ * Die Erledigung und das Wiedereroeffnen funktionieren auch auf dem Smartphone.
  */
 
 "use client";
@@ -21,14 +21,12 @@ const typLabels = {
 export default function AbweichungMobileCard({
     item,
     disabled,
-    onConfirm,
-    onDiscard,
+    onComplete,
     onReopen,
 }: {
     item: MobileItem;
     disabled: boolean;
-    onConfirm: () => void;
-    onDiscard: () => void;
+    onComplete: () => void;
     onReopen: () => void;
 }) {
     return (
@@ -42,7 +40,7 @@ export default function AbweichungMobileCard({
                         : item.status === AbweichungStatus.bestaetigt ? <CheckCircle className="h-3 w-3" />
                             : <XCircle className="h-3 w-3" />}
                     {item.status === AbweichungStatus.offen ? "Offen"
-                        : item.status === AbweichungStatus.bestaetigt ? "Bestätigt" : "Verworfen"}
+                        : item.status === AbweichungStatus.bestaetigt ? "Erledigt" : "Verworfen"}
                 </span>
             </div>
             <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
@@ -63,14 +61,9 @@ export default function AbweichungMobileCard({
             </dl>
             <div className="mt-4 flex flex-wrap gap-2">
                 {item.status === AbweichungStatus.offen ? (
-                    <>
-                        <button type="button" className="btn btn-primary btn-sm min-h-11 flex-1" disabled={disabled} onClick={onConfirm}>
-                            Bestätigen
-                        </button>
-                        <button type="button" className="btn btn-outline btn-sm min-h-11 flex-1" disabled={disabled} onClick={onDiscard}>
-                            Verwerfen
-                        </button>
-                    </>
+                    <button type="button" className="btn btn-success btn-sm min-h-11 flex-1" disabled={disabled} onClick={onComplete}>
+                        Erledigt
+                    </button>
                 ) : (
                     <button type="button" className="btn btn-outline btn-sm min-h-11" disabled={disabled} onClick={onReopen}>
                         Wieder eröffnen

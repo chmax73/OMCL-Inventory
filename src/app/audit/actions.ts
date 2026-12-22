@@ -30,6 +30,7 @@ function getAktionLabel(aktion: string): string {
         case "barcode_gescannt": return "Barcode gescannt";
         case "abweichung_erstellt": return "Abweichung erfasst";
         case "abweichung_bestaetigt": return "Abweichung bestätigt";
+        case "abweichung_erledigt": return "Abweichung erledigt";
         case "lagerplatz_ueberprueft": return "Lagerplatz überprüft";
         case "lagerplatz_wiedereroeffnet": return "Lagerplatz wiedereröffnet";
         default: return aktion;
