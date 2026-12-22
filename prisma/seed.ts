@@ -87,6 +87,16 @@ async function main() {
     console.log(`   ✓ Substanzen-Inventar erstellt (ID: ${inventarSubstanzen.id.substring(0, 8)}...)`);
     console.log(`   ✓ Chemikalien und Saeulen erstellt (ID: ${inventarChemikalien.id.substring(0, 8)}...)`);
 
+    // Kleiner Lagerpositions-Katalog fuer lokale Testdaten (nicht die produktive SOLL-Liste).
+    await prisma.lagerpositionSoll.createMany({
+        data: [
+            ...["0001", "0002", "0003"].map((code) => ({ code, inventarTyp: InventarTyp.MUSTER })),
+            ...["0010", "0011"].map((code) => ({ code, inventarTyp: InventarTyp.SUBSTANZEN })),
+            ...["3103", "3104"].map((code) => ({ code, inventarTyp: InventarTyp.CHEMIKALIEN_SAEULEN })),
+            { code: "3105", inventarTyp: null, aktiv: false },
+        ],
+    });
+
     // -------------------------------------------------------------------------
     // 3. SOLL-Waren (aus LIMS-Export)
     // -------------------------------------------------------------------------

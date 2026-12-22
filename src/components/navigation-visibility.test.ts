@@ -11,5 +11,7 @@ test("Benutzerverwaltung ist nur im Admin-Menue sichtbar", () => {
     assert.equal(canSeeNavigationLink("/auth/users", "admin"), true);
     assert.equal(canSeeNavigationLink("/auth/users", "user"), false);
     assert.equal(canSeeNavigationLink("/auth/users", null), false);
+    assert.equal(canSeeNavigationLink("/lagerpositionen", "admin"), true);
+    assert.equal(canSeeNavigationLink("/lagerpositionen", "user"), false);
     assert.equal(canSeeNavigationLink("/", "user"), true);
 });

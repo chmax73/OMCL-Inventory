@@ -22,6 +22,7 @@ import {
     UserCheck,
     UsersRound,
     Menu,
+    MapPin,
 } from "lucide-react";
 import { useUser } from "@/context/UserContext";
 import { signOutFromAuth } from "@/app/auth/login/actions";
@@ -32,6 +33,7 @@ const navLinks = [
     { href: "/", label: "Dashboard", icon: LayoutDashboard },
     { href: "/inventar/neu", label: "Neues Inventar", icon: ClipboardPlus },
     { href: "/scan", label: "Scannen", icon: ScanBarcode },
+    { href: "/lagerpositionen", label: "Lagerpositionen", icon: MapPin },
     { href: "/abweichungen", label: "Abweichungen", icon: AlertTriangle },
     { href: "/audit", label: "Verlauf", icon: History },
     { href: "/auth/users", label: "Benutzerverwaltung", icon: UsersRound },
@@ -121,7 +123,7 @@ export default function Navbar() {
         <div className="navbar bg-base-200 shadow-md">
             {/* Logo / Titel links */}
             <div className="navbar-start min-w-0">
-                <div className="dropdown lg:hidden">
+                <div className="dropdown xl:hidden">
                     <div tabIndex={0} role="button" aria-label="Menü öffnen" className="btn btn-ghost btn-square">
                         <Menu className="h-5 w-5" />
                     </div>
@@ -150,7 +152,7 @@ export default function Navbar() {
             </div>
 
             {/* Navigation in der Mitte */}
-            <div className="navbar-center hidden lg:flex">
+            <div className="navbar-center hidden xl:flex">
                 <ul className="menu menu-horizontal px-1 gap-1">
                     {visibleLinks.map((link) => {
                         // Prüfe ob dieser Link aktiv ist

@@ -3,7 +3,7 @@
  * Versteckte Links ersetzen keine Berechtigungspruefung auf dem Server.
  */
 
-const adminOnlyPaths = new Set(["/inventar/neu", "/audit", "/auth/users"]);
+const adminOnlyPaths = new Set(["/inventar/neu", "/audit", "/auth/users", "/lagerpositionen"]);
 
 export function canSeeNavigationLink(href: string, role: string | null | undefined): boolean {
     return !adminOnlyPaths.has(href) || role === "admin";

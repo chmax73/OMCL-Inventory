@@ -26,7 +26,7 @@ import {
 import { useUser } from "@/context/UserContext";
 import { getUppercaseBarcodeSuggestion } from "@/lib/barcode-validation";
 import { getInventarLabel } from "@/lib/inventory-types";
-import { filterLagerplaetzeForOverview, getScannedCountFromLagerplaetze } from "@/lib/scan-overview-progress";
+import { filterLagerplaetzeForOverview, getNextOpenLagerplatzCode, getScannedCountFromLagerplaetze } from "@/lib/scan-overview-progress";
 import {
     getActiveInventar,
     getOpenInventareForScan,
@@ -36,6 +36,7 @@ import {
     confirmSollWareManually,
     confirmRelocatedWare,
     confirmLagerplatz,
+    confirmEmptyLagerplatz,
     isLagerplatzUeberprueft,
     reopenLagerplatz,
     type ActiveInventar,
@@ -75,6 +76,8 @@ export default function ScanPage() {
     const scanInFlightRef = useRef(false);
     const refreshVersionRef = useRef(0);
     const returnTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const completedLocationRef = useRef<string | null>(null);
+    const overviewFocusCodeRef = useRef<string | null>(null);
     const inventarIdParam = searchParams.get("inventarId") || undefined;
 
     const [inventar, setInventar] = useState<ActiveInventar | null>(null);
@@ -97,6 +100,20 @@ export default function ScanPage() {
     useEffect(() => () => {
         if (returnTimerRef.current) clearTimeout(returnTimerRef.current);
     }, []);
+
+    useEffect(() => {
+        if (selectedLagerplatz || isReturningToOverview || !overviewFocusCodeRef.current) return;
+        const code = overviewFocusCodeRef.current;
+        const frame = requestAnimationFrame(() => {
+            const card = Array.from(document.querySelectorAll<HTMLElement>("[data-lagerplatz-code]"))
+                .find((element) => element.dataset.lagerplatzCode === code);
+            if (card) {
+                card.scrollIntoView({ block: "center", behavior: "auto" });
+                overviewFocusCodeRef.current = null;
+            }
+        });
+        return () => cancelAnimationFrame(frame);
+    }, [selectedLagerplatz, isReturningToOverview, lagerplaetze, hideVerified, searchTerm]);
 
     // Daten laden
     useEffect(() => {
@@ -179,6 +196,24 @@ export default function ScanPage() {
         scanInFlightRef.current = true;
         setIsScanning(true);
         try {
+            if (scannedBarcode === lagerplatzCode &&
+                lagerplaetze.find((lp) => lp.code === lagerplatzCode)?.sollCount === 0) {
+                const emptyResult = await confirmEmptyLagerplatz(inventarId, lagerplatzCode);
+                if (emptyResult.success) {
+                    setLastScanResult({ success: true, scanTyp: "ok", message: `Lagerposition ${lagerplatzCode} geprüft und leer.` });
+                    setIsUeberprueft(true);
+                    setFehlendeWarenCount(0);
+                    completedLocationRef.current = lagerplatzCode;
+                    returnTimerRef.current = setTimeout(() => {
+                        returnTimerRef.current = null;
+                        void returnToOverview();
+                    }, 1500);
+                } else {
+                    setLastScanResult({ success: false, error: emptyResult.error });
+                    playErrorBeep();
+                }
+                return;
+            }
             const result = await scanBarcode(inventarId, lagerplatzCode, scannedBarcode);
             setLastScanResult(result);
 
@@ -320,6 +355,12 @@ export default function ScanPage() {
             if (requestVersion !== refreshVersionRef.current) return;
             setInventar(aktuellesInventar);
             setLagerplaetze(plaetze);
+            const completedCode = completedLocationRef.current;
+            completedLocationRef.current = null;
+            overviewFocusCodeRef.current = completedCode
+                ? getNextOpenLagerplatzCode(plaetze, completedCode) ?? (hideVerified ? null : completedCode)
+                : null;
+            if (completedCode) setSearchTerm("");
             setSelectedLagerplatz(null);
             setLastScanResult(null);
             setIsUeberprueft(false);
@@ -350,6 +391,7 @@ export default function ScanPage() {
         if (result.success) {
             setIsUeberprueft(true);
             setFehlendeWarenCount(result.fehlendeWaren || 0);
+            completedLocationRef.current = selectedLagerplatz;
             // Zurück zur Lagerplatz-Auswahl nach längerem Timeout wenn Abweichungen
             returnTimerRef.current = setTimeout(() => {
                 returnTimerRef.current = null;
@@ -522,6 +564,7 @@ export default function ScanPage() {
                     {filteredLagerplaetze.map((lp) => (
                         <div
                             key={lp.code}
+                            data-lagerplatz-code={lp.code}
                             className={`card transition-colors ${lp.ueberprueft
                                 ? "bg-success/20 border-2 border-success"
                                 : "bg-base-200 hover:bg-base-300"
@@ -651,6 +694,12 @@ export default function ScanPage() {
                             )}
                         </button>
                     </div>
+                    {currentLagerplatz?.sollCount === 0 && sollWaren.length === 0 && !isUeberprueft && (
+                        <p className="mt-3 text-sm text-base-content/70">
+                            Falls die Position physisch leer ist: den Lagerplatzcode {selectedLagerplatz} ein zweites Mal scannen.
+                            Gefundene Ware stattdessen mit ihrem M- oder S-Barcode erfassen.
+                        </p>
+                    )}
 
                     {/* Letztes Scan-Ergebnis */}
                     {lastScanResult && (
@@ -816,6 +865,10 @@ export default function ScanPage() {
                                     )}
                                 </div>
                             </div>
+                        ) : currentLagerplatz?.sollCount === 0 && sollWaren.length === 0 ? (
+                            <p className="text-sm text-base-content/70">
+                                Für eine leere Position bitte den Lagerplatzcode erneut scannen.
+                            </p>
                         ) : (
                             <button
                                 onClick={handleConfirmLagerplatz}

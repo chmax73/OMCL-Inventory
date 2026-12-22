@@ -180,6 +180,18 @@ model LagerplatzUeberprueft {
   @@map("lagerplatz_ueberprueft")
 }
 
+// Jede aktive Lagerposition gehoert genau zu einem Inventartyp; offene Zuordnungen bleiben inaktiv.
+model LagerpositionSoll {
+  code          String    @id @db.VarChar(4)
+  inventarTyp   InventarTyp? @map("inventar_typ")
+  aktiv         Boolean   @default(true)
+  erstelltAm    DateTime  @default(now()) @map("erstellt_am")
+  deaktiviertAm DateTime? @map("deaktiviert_am")
+
+  @@index([inventarTyp, aktiv])
+  @@map("lagerposition_soll")
+}
+
 // AuditTrail - Protokoll aller Aktionen (für ISO 17025 Compliance)
 model AuditTrail {
   id         String   @id @default(uuid())

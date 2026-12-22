@@ -108,6 +108,12 @@ export async function getActiveInventar(inventarId: string): Promise<ActiveInven
 export async function getLagerplaetze(inventarId: string): Promise<LagerplatzInfo[]> {
     await requireAuthenticatedAppUser();
 
+    const inventar = await prisma.inventar.findFirst({
+        where: { id: inventarId, abgeschlossen: false, archiviert: false },
+        select: { typ: true },
+    });
+    if (!inventar) return [];
+
     // Alle SOLL-Waren gruppiert nach Lagerplatz (ohne vernichtete)
     const sollWaren = await prisma.wareSoll.findMany({
         where: {
@@ -136,14 +142,30 @@ export async function getLagerplaetze(inventarId: string): Promise<LagerplatzInf
         select: { lagerplatzCode: true },
     });
     const ueberprueftSet = new Set(ueberpruefteLagerplaetze.map(u => u.lagerplatzCode));
+    const aktivePositionen = await prisma.lagerpositionSoll.findMany({
+        where: { aktiv: true, inventarTyp: inventar.typ },
+        select: { code: true },
+    });
 
     // Lagerplätze aggregieren
     const lagerplaetzeMap = new Map<string, LagerplatzInfo>();
+
+    for (const { code } of aktivePositionen) {
+        lagerplaetzeMap.set(code, {
+            code,
+            raum: null,
+            sollCount: 0,
+            istCount: 0,
+            completed: false,
+            ueberprueft: ueberprueftSet.has(code),
+        });
+    }
 
     for (const soll of sollWaren) {
         const existing = lagerplaetzeMap.get(soll.lagerplatzCode);
         if (existing) {
             existing.sollCount++;
+            existing.raum ??= soll.raum;
         } else {
             lagerplaetzeMap.set(soll.lagerplatzCode, {
                 code: soll.lagerplatzCode,
@@ -161,6 +183,15 @@ export async function getLagerplaetze(inventarId: string): Promise<LagerplatzInf
         if (existing) {
             existing.istCount++;
             existing.completed = existing.istCount >= existing.sollCount;
+        }
+    }
+
+    // Eine bereits protokollierte Pruefung bleibt auch nach Deaktivierung des Codes sichtbar.
+    for (const code of ueberprueftSet) {
+        if (!lagerplaetzeMap.has(code)) {
+            lagerplaetzeMap.set(code, {
+                code, raum: null, sollCount: 0, istCount: 0, completed: false, ueberprueft: true,
+            });
         }
     }
 
@@ -667,6 +698,14 @@ export async function confirmLagerplatz(
             },
             select: { primarschluessel: true },
         });
+        if (sollWaren.length === 0) {
+            const gefundeneWare = await prisma.wareIst.count({
+                where: { inventarId, lagerplatzCode, scanTyp: ScanTyp.neu },
+            });
+            if (!gefundeneWare) {
+                return { success: false, error: "Leere Lagerposition bitte durch erneutes Scannen des Lagerplatzcodes prüfen." };
+            }
+        }
 
         // Bereits gescannte IST-Waren laden (nur OK-Scans zählen)
         const istWaren = await prisma.wareIst.findMany({
@@ -734,6 +773,62 @@ export async function confirmLagerplatz(
     } catch (error) {
         console.error("Fehler beim Bestätigen:", error);
         return { success: false, error: "Ein unerwarteter Fehler ist aufgetreten" };
+    }
+}
+
+// Der zweite Scan eines leeren Lagerplatzes dokumentiert die physische Leerpruefung.
+export async function confirmEmptyLagerplatz(
+    inventarId: string,
+    lagerplatzCode: string
+): Promise<{ success: boolean; error?: string; fehlendeWaren?: number }> {
+    let user;
+    try {
+        user = await requireAuthenticatedAppUser();
+    } catch {
+        return { success: false, error: "Bitte zuerst mit einem aktiven Konto anmelden." };
+    }
+    try {
+        const result = await prisma.$transaction(async (tx) => {
+            const inventar = await tx.inventar.findFirst({
+                where: { id: inventarId, abgeschlossen: false, archiviert: false },
+                select: { id: true, typ: true },
+            });
+            if (!inventar) return { success: false, error: "Inventar ist nicht mehr offen." };
+            const position = await tx.lagerpositionSoll.findFirst({
+                where: { code: lagerplatzCode, aktiv: true, inventarTyp: inventar.typ },
+                select: { code: true },
+            });
+            if (!position) return { success: false, error: "Diese Lagerposition gehört nicht zur SOLL-Liste dieses Inventartyps." };
+            const [sollCount, istCount] = await Promise.all([
+                tx.wareSoll.count({ where: { inventarId, lagerplatzCode, ...SCANNABLE_SOLL_WHERE } }),
+                tx.wareIst.count({ where: { inventarId, lagerplatzCode, ...NON_WRONG_SCAN_WHERE } }),
+            ]);
+            if (sollCount || istCount) {
+                return { success: false, error: "Lagerposition enthält Ware und kann nicht als leer bestätigt werden." };
+            }
+            await tx.lagerplatzUeberprueft.create({
+                data: { inventarId, lagerplatzCode, ueberprueftVonId: user.id },
+            });
+            await tx.auditTrail.create({
+                data: {
+                    inventarId,
+                    userId: user.id,
+                    aktion: "lagerposition_leer_bestaetigt",
+                    entitaet: "lagerplatz",
+                    referenzId: lagerplatzCode,
+                    details: JSON.stringify({ lagerplatzCode, leer: true }),
+                },
+            });
+            return { success: true, fehlendeWaren: 0 };
+        });
+        if (result.success) {
+            revalidatePath("/scan");
+            revalidatePath("/abweichungen");
+        }
+        return result;
+    } catch (error) {
+        console.error("Leere Lagerposition konnte nicht bestätigt werden:", error instanceof Error ? error.name : "unbekannt");
+        return { success: false, error: "Leere Lagerposition wurde bereits geprüft oder konnte nicht gespeichert werden." };
     }
 }
 

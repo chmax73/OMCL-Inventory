@@ -21,3 +21,14 @@ export function filterLagerplaetzeForOverview<T extends { code: string; raum: st
             Boolean(lagerplatz.raum?.toLowerCase().includes(search)))
     );
 }
+
+export function getNextOpenLagerplatzCode(
+    lagerplaetze: readonly { code: string; ueberprueft: boolean }[],
+    completedCode: string
+): string | null {
+    const index = lagerplaetze.findIndex((lagerplatz) => lagerplatz.code === completedCode);
+    if (index < 0) return null;
+    return lagerplaetze.slice(index + 1).find((lagerplatz) => !lagerplatz.ueberprueft)?.code
+        ?? lagerplaetze.slice(0, index).reverse().find((lagerplatz) => !lagerplatz.ueberprueft)?.code
+        ?? null;
+}
