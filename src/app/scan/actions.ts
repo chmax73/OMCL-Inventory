@@ -14,7 +14,7 @@ import { isSubstanceInventory } from "@/lib/inventory-types";
 import { OK_SCAN_WHERE, SCANNABLE_SOLL_WHERE } from "@/lib/inventory-progress";
 import { getFoundWareError } from "@/lib/manual-confirmation";
 import { getIdleSigningSecret } from "@/lib/auth/idle-session";
-import { getRelocatedWareError, signRelocationOffer, verifyRelocationOffer } from "@/lib/relocated-ware";
+import { getRelocatedWareError, isValidFundort, signRelocationOffer, verifyRelocationOffer } from "@/lib/relocated-ware";
 import { getWrongInventoryScanResult, getWrongLocationScanResult, NON_WRONG_SCAN_WHERE } from "@/lib/scan-location";
 import { revalidatePath } from "next/cache";
 import { ScanTyp, BearbStatus, InventarTyp, AbweichungTyp, AbweichungStatus } from "@prisma/client";
@@ -387,14 +387,18 @@ export async function confirmRelocatedWare(
                     select: { inventarId: true, primarschluessel: true, lagerplatzCode: true, bearbStatus: true },
                 })
                 : null;
-            const [inventar, fundort, existing] = await Promise.all([
+            const [inventar, fundortWare, fundortPosition, existing] = await Promise.all([
                 tx.inventar.findFirst({
                     where: { id: inventarId, abgeschlossen: false, archiviert: false },
-                    select: { id: true },
+                    select: { id: true, typ: true },
                 }),
                 tx.wareSoll.findFirst({
                     where: { inventarId, lagerplatzCode: fundortCode, ...SCANNABLE_SOLL_WHERE },
                     select: { id: true },
+                }),
+                tx.lagerpositionSoll.findUnique({
+                    where: { code: fundortCode },
+                    select: { aktiv: true, inventarTyp: true },
                 }),
                 ware ? tx.wareIst.findFirst({
                     where: { inventarId, primarschluessel: ware.primarschluessel, ...NON_WRONG_SCAN_WHERE },
@@ -406,7 +410,11 @@ export async function confirmRelocatedWare(
                 ware,
                 inventarId,
                 fundortCode,
-                fundortExists: !!fundort,
+                fundortExists: isValidFundort({
+                    hasSollWare: !!fundortWare,
+                    position: fundortPosition,
+                    inventarTyp: inventar?.typ ?? null,
+                }),
                 alreadyRecorded: !!existing,
             });
             if (error || !ware) return { success: false, error: error ?? "Ware nicht gefunden." };

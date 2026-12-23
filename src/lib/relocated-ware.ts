@@ -3,7 +3,7 @@
  * Der SOLL-Lagerplatz darf dabei bereits abgeschlossen sein.
  */
 
-import { BearbStatus } from "@prisma/client";
+import { BearbStatus, type InventarTyp } from "@prisma/client";
 import { createHmac, timingSafeEqual } from "node:crypto";
 
 const OFFER_LIFETIME_MS = 2 * 60 * 60 * 1000;
@@ -40,6 +40,20 @@ export function verifyRelocationOffer(
         Buffer.from(match[2], "hex"),
         Buffer.from(offerSignature(offer, timestamp, secret), "hex")
     );
+}
+
+// Auch ein theoretisch leerer Platz ist ein Fundort, wenn er aktiv zum Inventartyp gehoert.
+export function isValidFundort({
+    hasSollWare,
+    position,
+    inventarTyp,
+}: {
+    hasSollWare: boolean;
+    position: { aktiv: boolean; inventarTyp: InventarTyp | null } | null;
+    inventarTyp: InventarTyp | null;
+}): boolean {
+    if (hasSollWare) return true;
+    return Boolean(position?.aktiv && inventarTyp && position.inventarTyp === inventarTyp);
 }
 
 export function getRelocatedWareError({
