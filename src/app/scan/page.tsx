@@ -26,6 +26,7 @@ import {
 import { useUser } from "@/context/UserContext";
 import { getUppercaseBarcodeSuggestion } from "@/lib/barcode-validation";
 import { getInventarLabel } from "@/lib/inventory-types";
+import { getLocationRescanAction } from "@/lib/scan-location";
 import { filterLagerplaetzeForOverview, getNextOpenLagerplatzCode, getScannedCountFromLagerplaetze } from "@/lib/scan-overview-progress";
 import {
     getActiveInventar,
@@ -196,8 +197,23 @@ export default function ScanPage() {
         scanInFlightRef.current = true;
         setIsScanning(true);
         try {
-            if (scannedBarcode === lagerplatzCode &&
-                lagerplaetze.find((lp) => lp.code === lagerplatzCode)?.sollCount === 0) {
+            const rescanAction = getLocationRescanAction(
+                scannedBarcode, lagerplaetze.find((lp) => lp.code === lagerplatzCode)
+            );
+            // Bereits abgeschlossen: weiterer Scan desselben Codes aendert nichts.
+            if (rescanAction && isUeberprueft) return;
+            if (rescanAction === "abschliessen" || rescanAction === "nachfragen") {
+                if (rescanAction === "nachfragen" && !window.confirm(
+                    `An Lagerplatz ${lagerplatzCode} wurde noch keine SOLL-Ware gescannt. ` +
+                    "Trotzdem abschliessen? Alle offenen SOLL-Waren werden als fehlend erfasst."
+                )) {
+                    setLastScanResult(null);
+                    return;
+                }
+                await completeLagerplatz(inventarId, lagerplatzCode);
+                return;
+            }
+            if (rescanAction === "leer") {
                 const emptyResult = await confirmEmptyLagerplatz(inventarId, lagerplatzCode);
                 if (emptyResult.success) {
                     setLastScanResult({ success: true, scanTyp: "ok", message: `Lagerposition ${lagerplatzCode} geprüft und leer.` });
@@ -381,25 +397,43 @@ export default function ScanPage() {
         void returnToOverview();
     };
 
-    // Lagerplatz als überprüft markieren
+    // Gemeinsamer Abschluss fuer den Knopf und den erneuten Lagerplatz-Scan
+    const completeLagerplatz = async (inventarId: string, lagerplatzCode: string) => {
+        const result = await confirmLagerplatz(inventarId, lagerplatzCode);
+        if (!result.success) {
+            setLastScanResult({ success: false, error: result.error });
+            playErrorBeep();
+            return;
+        }
+        const fehlend = result.fehlendeWaren ?? 0;
+        setLastScanResult(fehlend > 0
+            ? { success: true, message: `Lagerplatz ${lagerplatzCode} abgeschlossen. ${fehlend} fehlende Ware(n) als Abweichung erfasst.` }
+            : { success: true, scanTyp: "ok", message: `Lagerplatz ${lagerplatzCode} abgeschlossen.` });
+        setIsUeberprueft(true);
+        setFehlendeWarenCount(fehlend);
+        completedLocationRef.current = lagerplatzCode;
+        // Zurück zur Lagerplatz-Auswahl nach längerem Timeout wenn Abweichungen
+        returnTimerRef.current = setTimeout(() => {
+            returnTimerRef.current = null;
+            void returnToOverview();
+        }, fehlend > 0 ? 3000 : 1500);
+    };
+
+    // Lagerplatz per Knopf als überprüft markieren
     const handleConfirmLagerplatz = async () => {
         if (!inventar || !selectedLagerplatz || !user || scanInFlightRef.current || isReturningToOverview) return;
 
+        scanInFlightRef.current = true;
         setIsConfirming(true);
-        const result = await confirmLagerplatz(inventar.id, selectedLagerplatz);
-
-        if (result.success) {
-            setIsUeberprueft(true);
-            setFehlendeWarenCount(result.fehlendeWaren || 0);
-            completedLocationRef.current = selectedLagerplatz;
-            // Zurück zur Lagerplatz-Auswahl nach längerem Timeout wenn Abweichungen
-            returnTimerRef.current = setTimeout(() => {
-                returnTimerRef.current = null;
-                void returnToOverview();
-            }, result.fehlendeWaren && result.fehlendeWaren > 0 ? 3000 : 1500);
+        try {
+            await completeLagerplatz(inventar.id, selectedLagerplatz);
+        } catch {
+            setLastScanResult({ success: false, error: "Lagerplatz konnte nicht abgeschlossen werden. Bitte Verbindung prüfen." });
+            playErrorBeep();
+        } finally {
+            scanInFlightRef.current = false;
+            setIsConfirming(false);
         }
-
-        setIsConfirming(false);
     };
 
     // Gefilterte Lagerplätze
@@ -698,6 +732,13 @@ export default function ScanPage() {
                         <p className="mt-3 text-sm text-base-content/70">
                             Falls die Position physisch leer ist: den Lagerplatzcode {selectedLagerplatz} ein zweites Mal scannen.
                             Gefundene Ware stattdessen mit ihrem M- oder S-Barcode erfassen.
+                        </p>
+                    )}
+
+                    {Boolean(currentLagerplatz?.sollCount) && !isUeberprueft && (
+                        <p className="mt-3 text-sm text-base-content/70">
+                            Alles gescannt? Zum Abschliessen den Lagerplatzcode {selectedLagerplatz} erneut scannen.
+                            Noch offene Waren werden als fehlend erfasst.
                         </p>
                     )}
 

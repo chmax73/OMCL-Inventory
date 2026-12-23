@@ -20,6 +20,17 @@ export function getWrongLocationScanResult(expectedCode: string, scannedCode: st
     };
 }
 
+// Erneuter Scan des gewaehlten Lagerplatzcodes: leer pruefen oder Platz abschliessen.
+// Ohne gescannte SOLL-Ware zuerst nachfragen, sonst gilt nach einem Doppelscan alles als fehlend.
+export function getLocationRescanAction(
+    scannedCode: string,
+    lagerplatz: { code: string; sollCount: number; istCount: number } | undefined
+): "leer" | "abschliessen" | "nachfragen" | null {
+    if (!lagerplatz || scannedCode !== lagerplatz.code) return null;
+    if (lagerplatz.sollCount === 0) return "leer";
+    return lagerplatz.istCount > 0 ? "abschliessen" : "nachfragen";
+}
+
 export function getWrongInventoryScanResult(expectedType: InventarTyp) {
     return {
         success: true as const,
